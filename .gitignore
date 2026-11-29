@@ -1,0 +1,21 @@
+# Local runtime data & personal config
+state/
+gui-config.json
+*.log
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Build artifacts & bundled third-party binaries (published via GitHub Releases)
+dist/
+build_pyi/
+*.spec
+build/app.ico
+NetMergeStudio.exe
+net-merge.exe
+net-merge-tray.exe
+net-merge-portable.zip
+wintun.dll

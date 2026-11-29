@@ -1,0 +1,895 @@
+(() => {
+  "use strict";
+
+  const ADAPTER_PALETTE = [
+    "#a78bfa",
+    "#f59e0b",
+    "#ec4899",
+    "#fb7185",
+    "#2dd4bf",
+    "#facc15",
+    "#60a5fa",
+  ];
+
+  const state = {
+    snapshot: null,
+    chartMode: "both", // "both" | "down" | "up"
+    showVirtual: false,
+    configSynced: false,
+    adaptersSig: "",
+    pendingAdapterSave: false,
+  };
+
+  // DOM helpers
+  const $ = (id) => document.getElementById(id);
+
+  let toastTimer = null;
+  function showToast(msg, type = "ok") {
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = `toast toast-${type}`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 4200);
+  }
+
+  async function apiPost(url, payload = {}) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatSpeed(mbps) {
+    const n = Number(mbps || 0);
+    if (n >= 100) return n.toFixed(1);
+    return n.toFixed(2);
+  }
+
+  function kindIcon(kind) {
+    switch (kind) {
+      case "phone":
+        return "📱";
+      case "wifi":
+        return "📶";
+      case "ethernet":
+        return "🔌";
+      case "virtual":
+        return "🛡️";
+      default:
+        return "🌐";
+    }
+  }
+
+  function kindLabel(kind) {
+    switch (kind) {
+      case "phone":
+        return "Telefono / Tethering";
+      case "wifi":
+        return "Wi-Fi";
+      case "ethernet":
+        return "Ethernet";
+      case "virtual":
+        return "Virtuale / VPN";
+      default:
+        return "Rete";
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Render Topbar & KPIs
+  // ------------------------------------------------------------------
+  function renderHeaderAndKpis(snap) {
+    const { engine, summary, policy } = snap;
+
+    $("versionBadge").textContent = engine.netmerge_version || "net-merge";
+
+    const adminBadge = $("adminBadge");
+    if (engine.is_admin) {
+      adminBadge.textContent = "Amministratore";
+      adminBadge.className = "pill pill-ok";
+    } else {
+      adminBadge.textContent = "Utente Standard";
+      adminBadge.className = "pill pill-muted";
+    }
+
+    // Mode buttons
+    const curMode = engine.mode || snap.config.mode || "system";
+    $("modeSystemBtn").classList.toggle("active", curMode === "system");
+    $("modeSocksBtn").classList.toggle("active", curMode === "socks");
+
+    // Master start/stop button
+    const masterBtn = $("masterToggleBtn");
+    const masterText = $("masterBtnText");
+    const statePill = $("engineStatePill");
+
+    if (engine.running) {
+      masterBtn.classList.add("running");
+      masterText.textContent = "Ferma Aggregazione";
+      statePill.textContent =
+        engine.mode === "socks"
+          ? `SOCKS5 (${engine.socks_listen})`
+          : "Attivo (Sistema)";
+      statePill.className = "pill pill-ok";
+    } else {
+      masterBtn.classList.remove("running");
+      masterText.textContent = "Avvia Aggregazione";
+      statePill.textContent = "Inattivo";
+      statePill.className = "pill pill-muted";
+    }
+
+    // KPIs
+    const down = Number(summary.total_down_mbps || 0);
+    const up = Number(summary.total_up_mbps || 0);
+    $("kpiDown").textContent = formatSpeed(down);
+    $("kpiDownMB").textContent = `${(down / 8).toFixed(2)} MB/s`;
+    $("kpiUp").textContent = formatSpeed(up);
+    $("kpiUpMB").textContent = `${(up / 8).toFixed(2)} MB/s`;
+
+    $("kpiNets").textContent = `${summary.enabled_usable_adapters}`;
+    $("kpiNetsSub").textContent = `su ${summary.usable_adapters} pronte`;
+    const phoneTxt =
+      summary.phone_adapters === 1
+        ? "1 telefono USB/Hotspot collegato"
+        : `${summary.phone_adapters} telefoni USB/Hotspot collegati`;
+    $("kpiPhones").textContent = phoneTxt;
+
+    // Show tether tip when fewer than 2 networks or no phones yet
+    const tip = $("tetherTip");
+    if (summary.usable_adapters < 2 || summary.phone_adapters === 0) {
+      tip.classList.remove("hidden");
+    } else {
+      tip.classList.add("hidden");
+    }
+
+    // Windows Multi-Network Policy
+    const policyCard = $("policyCard");
+    const policyBadge = $("policyBadge");
+    const policyFixBtn = $("policyFixBtn");
+    $("policyDetail").textContent = policy.detail || "";
+
+    if (policy.ok) {
+      policyCard.classList.add("policy-ok");
+      policyBadge.textContent = "Ottimale ✓";
+      policyBadge.className = "pill pill-ok";
+      policyFixBtn.classList.add("hidden");
+    } else {
+      policyCard.classList.remove("policy-ok");
+      policyBadge.textContent = "Da Sbloccare";
+      policyBadge.className = "pill pill-warn";
+      policyFixBtn.classList.remove("hidden");
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Sync Settings form once (or when not focused)
+  // ------------------------------------------------------------------
+  function syncSettings(cfg) {
+    if (state.configSynced) return;
+    $("cfgAutoWeight").checked = Boolean(cfg.auto_weight);
+    $("cfgDedupRouter").checked = cfg.dedup_same_router !== false;
+    $("cfgForceIpv4").checked = cfg.force_ipv4_anti_bypass !== false;
+    $("cfgPhoneCooling").checked = Boolean(cfg.phone_cooling);
+    $("cfgPhoneCoolMbps").value = cfg.phone_cool_mbps ?? 20;
+    $("cfgMtu").value = String(cfg.mtu || 9000);
+    $("cfgIpv6").value = cfg.ipv6 || "auto";
+    $("cfgSocksListen").value = cfg.socks_listen || "127.0.0.1:1080";
+    state.configSynced = true;
+  }
+
+  // ------------------------------------------------------------------
+  // Render Adapters (zero-flicker in-place updates; only rebuild DOM on structural change)
+  // ------------------------------------------------------------------
+  function buildAdapterMeta(a) {
+    const metaParts = [];
+    if (a.description) metaParts.push(a.description);
+    if (a.ipv4) metaParts.push(`IP ${a.ipv4}`);
+    if (a.link_speed) metaParts.push(a.link_speed);
+    if (a.nm_total > 0 || a.nm_active > 0) {
+      metaParts.push(
+        `Aggregatore: ${Number(a.nm_mbps || 0).toFixed(1)} Mbps (${a.nm_active} attive / ${a.nm_total} tot)`
+      );
+    }
+    return metaParts.join(" · ") || "Interfaccia di rete";
+  }
+
+  function renderAdapters(snap) {
+    const container = $("adaptersList");
+    const autoWeight = Boolean(snap.config.auto_weight);
+    const list = (snap.adapters || []).filter((a) => {
+      if (state.showVirtual) return true;
+      if (a.dedup_shadowed_by) return false; // Merged into the single router card!
+      return a.usable || a.kind === "phone";
+    });
+
+    if (!list.length) {
+      state.adaptersSig = "";
+      container.innerHTML = `<div class="empty-state">Nessuna interfaccia di rete attiva trovata. Collega Wi-Fi, Ethernet o un telefono in tethering USB.</div>`;
+      return;
+    }
+
+    // Structural signature: only rebuild full HTML when cards/structure actually change
+    const sig = JSON.stringify({
+      autoWeight,
+      items: list.map((a) => [
+        a.name,
+        a.display_name,
+        a.kind,
+        a.usable,
+        a.enabled,
+        a.is_phone,
+        a.dedup_shadowed_by || "",
+        a.router_key || "",
+        (a.router_members || []).map((m) => `${m.name}:${m.active ? 1 : 0}`).join(","),
+      ]),
+    });
+
+    if (sig === state.adaptersSig) {
+      // Fast zero-flicker in-place update! Never disturbs open <select> or focused <input>
+      const activeEl = document.activeElement;
+      for (const a of list) {
+        const esc = CSS.escape(a.name);
+        const downEl = container.querySelector(`[data-speed-down="${esc}"]`);
+        const upEl = container.querySelector(`[data-speed-up="${esc}"]`);
+        const metaEl = container.querySelector(`[data-meta="${esc}"]`);
+        const badgeEl = container.querySelector(`[data-limit-badge="${esc}"]`);
+        if (downEl) downEl.textContent = `${formatSpeed(a.down_mbps)} Mbps`;
+        if (upEl) upEl.textContent = `${formatSpeed(a.up_mbps)} Mbps`;
+        if (metaEl) metaEl.textContent = buildAdapterMeta(a);
+
+        const curLimit = Number(a.limit_mbps || 0);
+        const liveLimit = Number(a.nm_limit || 0);
+        const shownLimit = curLimit > 0 ? curLimit : liveLimit;
+        if (badgeEl) {
+          if (shownLimit > 0 && !a.dedup_shadowed_by) {
+            badgeEl.textContent = `🔒 Max ${shownLimit} Mbps`;
+            badgeEl.classList.remove("hidden");
+          } else {
+            badgeEl.classList.add("hidden");
+          }
+        }
+
+        if (!state.pendingAdapterSave) {
+          const sel = container.querySelector(`.js-adapter-limit[data-name="${esc}"]`);
+          const cust = container.querySelector(`.js-adapter-limit-custom[data-name="${esc}"]`);
+          if (sel && activeEl !== sel && activeEl !== cust) {
+            const presetVals = ["0", "1", "2", "5", "10", "15", "20", "30", "50", "100", "200"];
+            const strVal = String(curLimit);
+            sel.value = presetVals.includes(strVal) ? strVal : "custom";
+          }
+          if (cust && activeEl !== cust) {
+            cust.value = curLimit > 0 ? String(curLimit) : "";
+          }
+        }
+      }
+      return;
+    }
+
+    // If user is mid-edit or mid-save, defer structural rebuild
+    const activeEl = document.activeElement;
+    if (
+      state.pendingAdapterSave ||
+      (activeEl && container.contains(activeEl) && (activeEl.tagName === "INPUT" || activeEl.tagName === "SELECT"))
+    ) {
+      return;
+    }
+
+    state.adaptersSig = sig;
+    const html = list
+      .map((a) => {
+        const isShadowed = Boolean(a.dedup_shadowed_by);
+        const usableBadge = isShadowed
+          ? `<span class="pill pill-muted" title="Stesso router di ${escapeHtml(a.dedup_shadowed_by)}: esclusa automaticamente perché ${escapeHtml(a.dedup_shadowed_by)} è più stabile">Stesso router di ${escapeHtml(a.dedup_shadowed_by)} (esclusa)</span>`
+          : a.usable
+          ? `<span class="pill pill-ok">Pronta</span>`
+          : `<span class="pill pill-muted">${escapeHtml(a.reason)}</span>`;
+
+        const kindPill =
+          a.kind === "phone"
+            ? `<span class="pill pill-phone">Telefono</span>`
+            : `<span class="pill pill-info">${escapeHtml(kindLabel(a.kind))}</span>`;
+
+        const curLimit = Number(a.limit_mbps || 0);
+        const limitPill = `<span class="pill pill-warn ${curLimit > 0 && !isShadowed ? "" : "hidden"}" data-limit-badge="${escapeHtml(a.name)}" title="Limite attivo sul traffico aggregato (download + upload)">🔒 Max ${curLimit} Mbps</span>`;
+
+        const sameRouterPill =
+          !isShadowed && a.router_members && a.router_members.length > 1
+            ? `<span class="pill pill-info" title="Ethernet e Wi-Fi sono sullo stesso router: unite in una sola rete">Rete Unica (${a.router_members.length} vie)</span>`
+            : "";
+
+        const routerSelectorHtml =
+          !isShadowed && a.router_members && a.router_members.length > 1 && a.router_key
+            ? `
+              <div class="router-selector-bar">
+                <span class="router-selector-label">Stesso router rilevato — scegli quale interfaccia usare:</span>
+                <div class="router-selector-btns">
+                  ${a.router_members
+                    .map(
+                      (m) => `
+                        <button type="button" class="router-opt-btn js-router-select ${m.active ? "active" : ""}" data-router-key="${escapeHtml(a.router_key)}" data-adapter="${escapeHtml(m.name)}">
+                          ${kindIcon(m.kind)} ${escapeHtml(m.name)}${m.recommended ? " ★" : ""}${m.link_speed ? ` (${escapeHtml(m.link_speed)})` : ""}
+                        </button>
+                      `
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `
+            : "";
+
+        const limitOptions = [0, 1, 2, 5, 10, 15, 20, 30, 50, 100, 200];
+        const isPreset = limitOptions.includes(curLimit);
+
+        return `
+          <div class="adapter-card ${a.usable && !isShadowed ? "usable" : ""} ${!a.enabled || isShadowed ? "disabled-card" : ""}" data-adapter="${escapeHtml(a.name)}">
+            <div class="adapter-top">
+              <div class="adapter-id">
+                <div class="adapter-icon kind-${escapeHtml(a.kind)}">${kindIcon(a.kind)}</div>
+                <div>
+                  <div class="adapter-title-row">
+                    <span class="adapter-name">${escapeHtml(a.display_name)}</span>
+                    ${a.alias ? `<span class="pill pill-muted">${escapeHtml(a.name)}</span>` : ""}
+                    ${kindPill}
+                    ${usableBadge}
+                    ${sameRouterPill}
+                    ${limitPill}
+                  </div>
+                  <div class="adapter-meta" data-meta="${escapeHtml(a.name)}">${escapeHtml(buildAdapterMeta(a))}</div>
+                </div>
+              </div>
+
+              <div class="adapter-speeds">
+                <div class="spd-pill">
+                  <span class="spd-val spd-down" data-speed-down="${escapeHtml(a.name)}">${formatSpeed(a.down_mbps)} Mbps</span>
+                  <span class="spd-lbl">↓ Download</span>
+                </div>
+                <div class="spd-pill">
+                  <span class="spd-val spd-up" data-speed-up="${escapeHtml(a.name)}">${formatSpeed(a.up_mbps)} Mbps</span>
+                  <span class="spd-lbl">↑ Upload</span>
+                </div>
+                ${
+                  a.usable && !isShadowed
+                    ? `<label class="switch" title="Includi questa rete nell'aggregazione">
+                        <input type="checkbox" class="js-adapter-enable" data-name="${escapeHtml(a.name)}" ${a.enabled ? "checked" : ""} />
+                        <span class="slider"></span>
+                      </label>`
+                    : ""
+                }
+              </div>
+            </div>
+
+            ${routerSelectorHtml}
+
+            ${
+              a.usable && !isShadowed
+                ? `
+              <div class="adapter-controls">
+                <div class="ctrl-group">
+                  <label>Nome personalizzato (Alias)</label>
+                  <input type="text" class="js-adapter-alias" data-name="${escapeHtml(a.name)}" value="${escapeHtml(a.alias)}" placeholder="${escapeHtml(a.name)}" />
+                </div>
+
+                <div class="ctrl-group">
+                  <label>Limite banda (Mbps · 0 = ∞)</label>
+                  <div class="limit-input-row">
+                    <select class="js-adapter-limit" data-name="${escapeHtml(a.name)}">
+                      <option value="0" ${curLimit === 0 ? "selected" : ""}>Illimitata</option>
+                      ${limitOptions
+                        .filter((v) => v > 0)
+                        .map((v) => `<option value="${v}" ${curLimit === v ? "selected" : ""}>${v} Mbps</option>`)
+                        .join("")}
+                      <option value="custom" ${!isPreset ? "selected" : ""}>Custom...</option>
+                    </select>
+                    <input type="number" class="limit-custom-input js-adapter-limit-custom" data-name="${escapeHtml(a.name)}" min="0" max="2000" step="1" placeholder="Mbps" value="${curLimit > 0 ? curLimit : ""}" title="Inserisci un limite personalizzato in Mbps e premi Invio (0 = illimitata)" />
+                  </div>
+                </div>
+
+                <div class="ctrl-group">
+                  <label>Peso ${autoWeight ? "(Auto)" : "(Manuale)"}</label>
+                  <input type="number" class="js-adapter-weight" data-name="${escapeHtml(a.name)}" min="1" max="20" value="${a.weight || 1}" ${autoWeight ? "disabled title='Disattiva Auto-Weight per modificare il peso manuale'" : ""} />
+                </div>
+
+                <div class="ctrl-group">
+                  <label>Tipo Telefono</label>
+                  <button class="btn btn-sm ${a.is_phone ? "btn-accent" : "btn-ghost"} js-adapter-phone" data-name="${escapeHtml(a.name)}" data-phone="${a.is_phone ? "1" : "0"}" title="Tratta questa rete come hotspot telefono (risparmio radio e Cool-Down)">
+                    ${a.is_phone ? "📱 Sì" : "No"}
+                  </button>
+                </div>
+              </div>
+            `
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    container.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------
+  // Live Canvas Chart
+  // ------------------------------------------------------------------
+  function renderChart(snap) {
+    const canvas = $("trafficChart");
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(260, Math.floor(rect.width - 16));
+    const height = Math.max(160, Math.floor(rect.height - 16));
+
+    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+    }
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const history = snap.history || [];
+    const padL = 48;
+    const padR = 12;
+    const padT = 12;
+    const padB = 22;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    // Determine active unique adapter names present in history
+    const adapterNames = (snap.adapters || [])
+      .filter((a) => a.usable && !a.dedup_shadowed_by)
+      .map((a) => a.name);
+
+    // Compute Y scale
+    let maxVal = 5;
+    for (const pt of history) {
+      if (state.chartMode !== "up") maxVal = Math.max(maxVal, pt.total_down_mbps || 0);
+      if (state.chartMode !== "down") maxVal = Math.max(maxVal, pt.total_up_mbps || 0);
+    }
+    maxVal = Math.ceil((maxVal * 1.18) / 5) * 5;
+
+    // Grid lines
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+    ctx.fillStyle = "#64748b";
+    ctx.font = "11px Segoe UI, sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+
+    const steps = 4;
+    for (let i = 0; i <= steps; i++) {
+      const y = padT + (plotH / steps) * i;
+      const val = maxVal - (maxVal / steps) * i;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+      ctx.fillText(`${val.toFixed(0)} M`, padL - 6, y);
+    }
+
+    if (history.length < 2) return;
+
+    const maxPoints = 90;
+    const xForIndex = (idx) => {
+      const offset = maxPoints - history.length;
+      return padL + ((idx + offset) / (maxPoints - 1)) * plotW;
+    };
+    const yForVal = (v) => padT + plotH - Math.min(1, Math.max(0, v / maxVal)) * plotH;
+
+    function drawSeries(values, color, fillAlpha = 0, lineWidth = 2, dashed = false) {
+      ctx.save();
+      if (dashed) ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      values.forEach((v, idx) => {
+        const x = xForIndex(idx);
+        const y = yForVal(v);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+
+      if (fillAlpha > 0) {
+        ctx.lineTo(xForIndex(values.length - 1), padT + plotH);
+        ctx.lineTo(xForIndex(0), padT + plotH);
+        ctx.closePath();
+        ctx.fillStyle = fillAlpha;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    const legendItems = [];
+
+    if (state.chartMode !== "up") {
+      drawSeries(
+        history.map((p) => p.total_down_mbps || 0),
+        "#38bdf8",
+        "rgba(56, 189, 248, 0.14)",
+        2.4
+      );
+      legendItems.push({ label: "Totale Download", color: "#38bdf8" });
+    }
+
+    if (state.chartMode !== "down") {
+      drawSeries(
+        history.map((p) => p.total_up_mbps || 0),
+        "#10b981",
+        "rgba(16, 185, 129, 0.12)",
+        2.2
+      );
+      legendItems.push({ label: "Totale Upload", color: "#10b981" });
+    }
+
+    // Per-adapter breakdown lines
+    adapterNames.forEach((name, idx) => {
+      const color = ADAPTER_PALETTE[idx % ADAPTER_PALETTE.length];
+      const adapterObj = (snap.adapters || []).find((a) => a.name === name);
+      const label = adapterObj ? adapterObj.display_name : name;
+      const vals = history.map((p) => {
+        const s = (p.per_adapter || {})[name];
+        if (!s) return 0;
+        if (state.chartMode === "down") return s.down || 0;
+        if (state.chartMode === "up") return s.up || 0;
+        return (s.down || 0) + (s.up || 0);
+      });
+      drawSeries(vals, color, 0, 1.5, true);
+      legendItems.push({ label, color });
+    });
+
+    $("chartLegend").innerHTML = legendItems
+      .map(
+        (it) =>
+          `<span class="legend-item"><span class="legend-swatch" style="background:${it.color}"></span>${escapeHtml(it.label)}</span>`
+      )
+      .join("");
+  }
+
+  // ------------------------------------------------------------------
+  // Render Speedtest & Logs
+  // ------------------------------------------------------------------
+  function renderSpeedtest(st) {
+    if (!st) return;
+    const running = Boolean(st.running);
+    $("stStartBtn").classList.toggle("hidden", running);
+    $("stCancelBtn").classList.toggle("hidden", !running);
+    $("stProgressBar").style.width = `${st.progress || 0}%`;
+
+    const phaseMap = {
+      idle: "Pronto per il test",
+      ping: "Misurazione latenza (Ping)...",
+      download: `Test Download in corso (${st.streams} flussi paralleli)...`,
+      upload: `Test Upload in corso (${st.streams} flussi paralleli)...`,
+      done: "Test completato!",
+      error: st.error || "Test interrotto",
+    };
+    $("stPhaseLabel").textContent = phaseMap[st.phase] || st.phase;
+    $("stPing").textContent = st.ping_ms !== null && st.ping_ms !== undefined ? st.ping_ms : "—";
+    $("stDown").textContent = Number(st.download_mbps || 0).toFixed(1);
+    $("stDownPeak").textContent = `Picco ${Number(st.download_peak_mbps || 0).toFixed(1)} Mbps`;
+    $("stUp").textContent = Number(st.upload_mbps || 0).toFixed(1);
+    $("stUpPeak").textContent = `Picco ${Number(st.upload_peak_mbps || 0).toFixed(1)} Mbps`;
+  }
+
+  function renderLogs(logs) {
+    const el = $("engineLogs");
+    const txt = logs && logs.length ? logs.join("\n") : "Nessun log ancora. Avvia l'aggregazione per vedere l'attività di net-merge.";
+    if (el.textContent !== txt) {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      el.textContent = txt;
+      if (atBottom) el.scrollTop = el.scrollHeight;
+    }
+  }
+
+  function renderUpdate(upd) {
+    if (!upd) return;
+    if (upd.current_version) {
+      $("appVersionBadge").textContent = `v${upd.current_version}`;
+    }
+
+    const checkBtn = $("checkUpdateBtn");
+    checkBtn.disabled = Boolean(upd.checking || upd.installing);
+    checkBtn.textContent = upd.checking ? "Controllo..." : "Aggiornamenti";
+
+    const banner = $("updateBanner");
+    if (!upd.update_available) {
+      banner.classList.add("hidden");
+      return;
+    }
+
+    banner.classList.remove("hidden");
+    $("updateTitleText").textContent = `Disponibile v${upd.latest_version} (attuale v${upd.current_version})`;
+    $("updateNotesText").textContent = upd.release_notes || "Nuova versione pronta su GitHub Releases.";
+    $("openReleaseLink").href = upd.release_url || upd.releases_url || "#";
+
+    const installBtn = $("installUpdateBtn");
+    const progWrap = $("updateProgressWrap");
+
+    if (upd.installing) {
+      installBtn.disabled = true;
+      installBtn.textContent = `Download ${upd.install_progress || 0}%`;
+      progWrap.classList.remove("hidden");
+      $("updateProgressBar").style.width = `${upd.install_progress || 0}%`;
+      $("updatePhaseText").textContent = upd.install_phase || "Aggiornamento in corso...";
+    } else {
+      installBtn.disabled = false;
+      installBtn.textContent = upd.can_self_update ? "Aggiorna Ora (Automatico)" : "Scarica Release .exe";
+      progWrap.classList.add("hidden");
+    }
+  }
+
+  function applySnapshot(snap) {
+    state.snapshot = snap;
+    renderHeaderAndKpis(snap);
+    syncSettings(snap.config || {});
+    renderChart(snap);
+    renderAdapters(snap);
+    renderSpeedtest(snap.speedtest);
+    renderUpdate(snap.update);
+    renderLogs(snap.logs);
+  }
+
+  // ------------------------------------------------------------------
+  // Event Bindings
+  // ------------------------------------------------------------------
+  function bindEvents() {
+    // Mode switcher
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mode = btn.dataset.mode;
+        await apiPost("/api/config", { mode });
+        state.configSynced = false;
+        showToast(
+          mode === "system"
+            ? "Modalità selezionata: Sistema (Tutte le App via Wintun)"
+            : "Modalità selezionata: Proxy SOCKS5 (senza permessi Admin)"
+        );
+        if (state.snapshot?.engine?.running) {
+          const res = await apiPost("/api/engine/start", { mode });
+          showToast(res.message, res.ok ? "ok" : "err");
+        }
+      });
+    });
+
+    // Master Start / Stop
+    $("masterToggleBtn").addEventListener("click", async () => {
+      const running = Boolean(state.snapshot?.engine?.running);
+      const btn = $("masterToggleBtn");
+      btn.disabled = true;
+      try {
+        if (running) {
+          const res = await apiPost("/api/engine/stop");
+          showToast(res.message, res.ok ? "ok" : "err");
+        } else {
+          const mode = state.snapshot?.config?.mode || "system";
+          const res = await apiPost("/api/engine/start", { mode });
+          showToast(res.message, res.ok ? "ok" : "err");
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Check for updates manually
+    $("checkUpdateBtn").addEventListener("click", async () => {
+      const btn = $("checkUpdateBtn");
+      btn.disabled = true;
+      btn.textContent = "Controllo...";
+      await apiPost("/api/update/check");
+      setTimeout(async () => {
+        try {
+          const upd = await (await fetch("/api/update")).json();
+          renderUpdate(upd);
+          if (upd.update_available) {
+            showToast(`Nuova versione disponibile: v${upd.latest_version}!`, "ok");
+          } else if (upd.error) {
+            showToast(upd.error, "err");
+          } else {
+            showToast(`NetMerge Studio v${upd.current_version} è già aggiornato.`, "ok");
+          }
+        } catch (_) {}
+      }, 1400);
+    });
+
+    // Install update (1-click auto-update in standalone .exe, or open download URL in source mode)
+    $("installUpdateBtn").addEventListener("click", async () => {
+      const upd = state.snapshot?.update;
+      if (upd && !upd.can_self_update) {
+        const targetUrl = upd.download_url || upd.release_url || upd.releases_url;
+        if (targetUrl) window.open(targetUrl, "_blank", "noopener");
+        showToast("Apertura download della nuova versione da GitHub...", "ok");
+        return;
+      }
+      const res = await apiPost("/api/update/install");
+      showToast(res.message, res.ok ? "ok" : "err");
+    });
+
+    // Cleanup routes
+    $("cleanupBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/engine/cleanup");
+      showToast(res.message, res.ok ? "ok" : "err");
+    });
+
+    // Windows Policy Fix
+    $("policyFixBtn").addEventListener("click", async () => {
+      const btn = $("policyFixBtn");
+      btn.disabled = true;
+      btn.textContent = "Applicazione...";
+      try {
+        const res = await apiPost("/api/policy/fix");
+        showToast(res.message, res.ok ? "ok" : "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Sblocca Ora";
+      }
+    });
+
+    // Chart mode chips
+    document.querySelectorAll("[data-chart-mode]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.chartMode = chip.dataset.chartMode;
+        document.querySelectorAll("[data-chart-mode]").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        if (state.snapshot) renderChart(state.snapshot);
+      });
+    });
+
+    // Virtual adapters toggle
+    $("showVirtualToggle").addEventListener("change", (e) => {
+      state.showVirtual = Boolean(e.target.checked);
+      if (state.snapshot) renderAdapters(state.snapshot);
+    });
+
+    // Delegated adapter events
+    const adaptersList = $("adaptersList");
+
+    adaptersList.addEventListener("change", async (e) => {
+      const target = e.target;
+      const name = target.dataset.name;
+      if (!name) return;
+
+      if (target.classList.contains("js-adapter-limit") && target.value === "custom") {
+        const cust = adaptersList.querySelector(`.js-adapter-limit-custom[data-name="${CSS.escape(name)}"]`);
+        if (cust) {
+          cust.focus();
+          cust.select();
+        }
+        return;
+      }
+
+      state.pendingAdapterSave = true;
+      try {
+        if (target.classList.contains("js-adapter-enable")) {
+          await apiPost("/api/adapter", { name, enabled: target.checked });
+          showToast(`${name}: ${target.checked ? "inclusa" : "esclusa"} dall'aggregazione.`);
+        } else if (target.classList.contains("js-adapter-limit")) {
+          const val = Math.max(0, Number(target.value || 0));
+          const cust = adaptersList.querySelector(`.js-adapter-limit-custom[data-name="${CSS.escape(name)}"]`);
+          if (cust) cust.value = val > 0 ? String(val) : "";
+          await apiPost("/api/adapter", { name, limit_mbps: val });
+          target.blur();
+          showToast(val > 0 ? `Limite ${name} impostato a ${val} Mbps.` : `Limite ${name} rimosso (Illimitata).`);
+        } else if (target.classList.contains("js-adapter-limit-custom")) {
+          const val = Math.max(0, Number(target.value || 0));
+          await apiPost("/api/adapter", { name, limit_mbps: val });
+          target.blur();
+          showToast(val > 0 ? `Limite personalizzato ${name}: ${val} Mbps.` : `Limite ${name} rimosso (Illimitata).`);
+        } else if (target.classList.contains("js-adapter-weight")) {
+          const val = Math.max(1, Number(target.value || 1));
+          await apiPost("/api/adapter", { name, weight: val });
+          showToast(`Peso manuale di ${name} impostato a ${val}.`);
+        } else if (target.classList.contains("js-adapter-alias")) {
+          await apiPost("/api/adapter", { name, alias: target.value.trim() });
+          showToast(`Alias aggiornato per ${name}.`);
+        }
+      } finally {
+        state.pendingAdapterSave = false;
+      }
+      fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+    });
+
+    adaptersList.addEventListener("click", async (e) => {
+      const routerBtn = e.target.closest(".js-router-select");
+      if (routerBtn) {
+        const routerKey = routerBtn.dataset.routerKey;
+        const adapter = routerBtn.dataset.adapter;
+        const res = await apiPost("/api/router/select", { router_key: routerKey, adapter });
+        showToast(res.message, res.ok ? "ok" : "err");
+        fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+        return;
+      }
+
+      const btn = e.target.closest(".js-adapter-phone");
+      if (!btn) return;
+      const name = btn.dataset.name;
+      const next = btn.dataset.phone !== "1";
+      await apiPost("/api/adapter", { name, is_phone: next });
+      showToast(
+        next
+          ? `${name} contrassegnata come Telefono / Hotspot.`
+          : `${name} rimossa dai dispositivi Telefono.`
+      );
+      fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+    });
+
+    // Save & Apply engine settings
+    $("saveRestartBtn").addEventListener("click", async () => {
+      const payload = {
+        auto_weight: $("cfgAutoWeight").checked,
+        dedup_same_router: $("cfgDedupRouter").checked,
+        force_ipv4_anti_bypass: $("cfgForceIpv4").checked,
+        phone_cooling: $("cfgPhoneCooling").checked,
+        phone_cool_mbps: Number($("cfgPhoneCoolMbps").value || 20),
+        mtu: Number($("cfgMtu").value || 9000),
+        ipv6: $("cfgIpv6").value,
+        socks_listen: $("cfgSocksListen").value.trim() || "127.0.0.1:1080",
+      };
+      await apiPost("/api/config", payload);
+      state.configSynced = false;
+      if (state.snapshot?.engine?.running) {
+        const res = await apiPost("/api/engine/start", { mode: state.snapshot.engine.mode });
+        showToast("Impostazioni salvate e motore riavviato!", res.ok ? "ok" : "err");
+      } else {
+        showToast("Impostazioni salvate correttamente.");
+      }
+    });
+
+    // Speedtest
+    $("stStartBtn").addEventListener("click", async () => {
+      const streams = Number($("stStreams").value || 12);
+      const duration = Number($("stDuration").value || 8);
+      const res = await apiPost("/api/speedtest/start", { streams, duration });
+      showToast(res.message, res.ok ? "ok" : "err");
+    });
+
+    $("stCancelBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/speedtest/cancel");
+      showToast(res.message, "ok");
+    });
+
+    window.addEventListener("resize", () => {
+      if (state.snapshot) renderChart(state.snapshot);
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Live SSE stream with fallback polling
+  // ------------------------------------------------------------------
+  function connectStream() {
+    let es = null;
+    try {
+      es = new EventSource("/api/stream");
+      es.onmessage = (ev) => {
+        try {
+          applySnapshot(JSON.parse(ev.data));
+        } catch (_) {}
+      };
+      es.onerror = () => {
+        es.close();
+        setTimeout(connectStream, 2500);
+      };
+    } catch (_) {
+      setInterval(async () => {
+        try {
+          const res = await fetch("/api/snapshot");
+          applySnapshot(await res.json());
+        } catch (_) {}
+      }, 1200);
+    }
+  }
+
+  bindEvents();
+  fetch("/api/snapshot")
+    .then((r) => r.json())
+    .then(applySnapshot)
+    .catch(() => {});
+  connectStream();
+})();

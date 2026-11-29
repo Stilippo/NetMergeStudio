@@ -1,0 +1,66 @@
+name: Build & Release NetMerge Studio
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag (e.g. v1.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Download official net-merge portable binaries (net-merge.exe + wintun.dll)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/net-merge/net-merge/releases/latest/download/net-merge-portable.zip"
+          Invoke-WebRequest -Uri $url -OutFile "net-merge-portable.zip"
+          Expand-Archive -Path "net-merge-portable.zip" -DestinationPath "nm_tmp" -Force
+          Copy-Item "nm_tmp\net-merge.exe" ".\net-merge.exe" -Force
+          Copy-Item "nm_tmp\wintun.dll" ".\wintun.dll" -Force
+          Remove-Item -Recurse -Force "nm_tmp", "net-merge-portable.zip"
+
+      - name: Generate icon & build standalone NetMergeStudio.exe
+        run: |
+          python build/make_icon.py
+          python build/build_standalone.py
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetMergeStudio-Windows-x64
+          path: dist/NetMergeStudio.exe
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/NetMergeStudio.exe
+          generate_release_notes: true
+          body: |
+            ### NetMerge Studio — Release Standalone per Windows 10/11 (64-bit)
+
+            Scarica **`NetMergeStudio.exe`** qui sotto e avvialo con doppio clic: **non richiede Python né alcuna installazione aggiuntiva** (include già `net-merge`, `wintun.dll` e l'aggiornamento automatico in-app).
+
+            > **Nota Windows SmartScreen**: essendo un progetto open-source non firmato con certificato commerciale, al primo avvio clicca *Ulteriori informazioni → Esegui comunque*.

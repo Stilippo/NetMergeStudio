@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetMerge Studio — Aggregatore di Rete Unificato</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- HEADER -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 6h6l4 6-4 6H4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M14 12h6" stroke-linecap="round"/>
+            <circle cx="4" cy="6" r="2" fill="currentColor"/>
+            <circle cx="4" cy="18" r="2" fill="currentColor"/>
+            <circle cx="20" cy="12" r="2" fill="currentColor"/>
+          </svg>
+        </div>
+        <div>
+          <h1>NetMerge Studio <span id="appVersionBadge" class="pill pill-info">v1.0.0</span></h1>
+          <div class="brand-sub">
+            <span id="versionBadge">net-merge</span>
+            <span class="dot">•</span>
+            <span id="adminBadge" class="pill pill-muted">Standard</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="mode-switch" role="group" aria-label="Modalità aggregazione">
+          <button id="modeSystemBtn" class="mode-btn active" data-mode="system" title="Aggrega tutto il traffico di Windows tramite adattatore virtuale Wintun (richiede privilegi Amministratore)">
+            Sistema (Tutte le App)
+          </button>
+          <button id="modeSocksBtn" class="mode-btn" data-mode="socks" title="Avvia un proxy SOCKS5 locale senza privilegi Amministratore">
+            Proxy SOCKS5
+          </button>
+        </div>
+
+        <button id="masterToggleBtn" class="btn btn-primary btn-lg">
+          <span class="status-dot" id="masterDot"></span>
+          <span id="masterBtnText">Avvia Aggregazione</span>
+        </button>
+
+        <button id="checkUpdateBtn" class="btn btn-ghost" title="Controlla se esiste una nuova versione su GitHub">
+          Aggiornamenti
+        </button>
+
+        <button id="cleanupBtn" class="btn btn-ghost" title="Ripristina rotte di Windows dopo un arresto imprevisto">
+          Ripristina Rete
+        </button>
+      </div>
+    </header>
+
+    <!-- UPDATE BANNER -->
+    <section id="updateBanner" class="update-banner hidden" aria-live="polite">
+      <div class="update-info">
+        <div class="update-title">
+          <span class="pill pill-ok">Nuova Versione</span>
+          <strong id="updateTitleText">NetMerge Studio disponibile</strong>
+        </div>
+        <div id="updateNotesText" class="update-notes"></div>
+        <div id="updateProgressWrap" class="update-progress-wrap hidden">
+          <div class="progress-track">
+            <div id="updateProgressBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <span id="updatePhaseText" class="update-phase-text">Download in corso...</span>
+        </div>
+      </div>
+      <div class="update-actions">
+        <button id="installUpdateBtn" class="btn btn-primary">Aggiorna Ora</button>
+        <a id="openReleaseLink" class="btn btn-secondary" href="https://github.com/Stilippo/NetMergeStudio/releases" target="_blank" rel="noopener noreferrer">Apri su GitHub</a>
+      </div>
+    </section>
+
+    <!-- TOAST -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- KPI ROW -->
+    <section class="kpi-grid">
+      <div class="card kpi-card kpi-down">
+        <div class="kpi-label">Download Aggregato</div>
+        <div class="kpi-value"><span id="kpiDown">0.00</span> <small>Mbps</small></div>
+        <div class="kpi-sub" id="kpiDownMB">0.00 MB/s</div>
+      </div>
+
+      <div class="card kpi-card kpi-up">
+        <div class="kpi-label">Upload Aggregato</div>
+        <div class="kpi-value"><span id="kpiUp">0.00</span> <small>Mbps</small></div>
+        <div class="kpi-sub" id="kpiUpMB">0.00 MB/s</div>
+      </div>
+
+      <div class="card kpi-card kpi-nets">
+        <div class="kpi-label">Reti Combinabili</div>
+        <div class="kpi-value"><span id="kpiNets">0</span> <small id="kpiNetsSub">attive</small></div>
+        <div class="kpi-sub" id="kpiPhones">0 telefoni USB/Hotspot rilevati</div>
+      </div>
+
+      <div class="card kpi-card kpi-policy" id="policyCard">
+        <div class="kpi-label">Policy Windows Multi-Rete</div>
+        <div class="policy-row">
+          <span id="policyBadge" class="pill pill-warn">Verifica...</span>
+          <button id="policyFixBtn" class="btn btn-sm btn-accent hidden">Sblocca Ora</button>
+        </div>
+        <div class="kpi-sub" id="policyDetail">Controllo impostazioni Windows Connection Manager...</div>
+      </div>
+    </section>
+
+    <!-- MAIN GRID -->
+    <main class="main-grid">
+      <!-- LEFT: LIVE CHART + ADAPTERS -->
+      <div class="col-main">
+        <!-- LIVE GRAPH -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Traffico in Tempo Reale</h2>
+              <p class="card-sub">Banda aggregata e contributo di ogni singola rete (ultimi 90 secondi)</p>
+            </div>
+            <div class="chart-tabs">
+              <button class="chip active" data-chart-mode="both">Download + Upload</button>
+              <button class="chip" data-chart-mode="down">Solo Download</button>
+              <button class="chip" data-chart-mode="up">Solo Upload</button>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="trafficChart"></canvas>
+          </div>
+          <div id="chartLegend" class="chart-legend"></div>
+        </section>
+
+        <!-- ADAPTERS LIST -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Reti e Telefoni Collegati</h2>
+              <p class="card-sub">Attiva o disattiva interfacce, imposta limiti di banda, alias e protezione telefoni</p>
+            </div>
+            <label class="toggle-inline">
+              <input type="checkbox" id="showVirtualToggle" />
+              <span>Mostra schede virtuali/escluse</span>
+            </label>
+          </div>
+
+          <div id="tetherTip" class="info-banner hidden">
+            <strong>Vuoi aggiungere uno o più telefoni?</strong>
+            Collega il telefono Android via cavo USB e attiva <em>Tethering USB</em>, oppure collega un iPhone via cavo/Wi-Fi con <em>Hotspot Personale</em>. Apparirà automaticamente qui entro 3 secondi!
+          </div>
+
+          <div id="adaptersList" class="adapters-list">
+            <div class="empty-state">Ricerca interfacce di rete in corso...</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT: SPEEDTEST + ENGINE SETTINGS + LOGS -->
+      <div class="col-side">
+        <!-- SPEEDTEST -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Speedtest Multi-Connessione</h2>
+              <p class="card-sub">Usa flussi paralleli per misurare la velocità reale combinata</p>
+            </div>
+          </div>
+
+          <div class="speedtest-controls">
+            <div class="field">
+              <label for="stStreams">Connessioni parallele</label>
+              <select id="stStreams">
+                <option value="4">4 flussi</option>
+                <option value="8">8 flussi</option>
+                <option value="12" selected>12 flussi (Consigliato)</option>
+                <option value="16">16 flussi (Aggressivo)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="stDuration">Durata fase</label>
+              <select id="stDuration">
+                <option value="6">6 sec</option>
+                <option value="8" selected>8 sec</option>
+                <option value="12">12 sec</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="speedtest-actions">
+            <button id="stStartBtn" class="btn btn-accent btn-full">Avvia Speedtest Combinato</button>
+            <button id="stCancelBtn" class="btn btn-danger btn-full hidden">Annulla Test</button>
+          </div>
+
+          <div class="progress-track">
+            <div id="stProgressBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div id="stPhaseLabel" class="st-phase">Pronto per il test</div>
+
+          <div class="st-metrics">
+            <div class="st-box">
+              <span class="st-label">Ping</span>
+              <strong id="stPing">—</strong>
+              <small>ms</small>
+            </div>
+            <div class="st-box st-box-down">
+              <span class="st-label">Download</span>
+              <strong id="stDown">0.0</strong>
+              <small id="stDownPeak">Picco 0.0 Mbps</small>
+            </div>
+            <div class="st-box st-box-up">
+              <span class="st-label">Upload</span>
+              <strong id="stUp">0.0</strong>
+              <small id="stUpPeak">Picco 0.0 Mbps</small>
+            </div>
+          </div>
+        </section>
+
+        <!-- ENGINE SETTINGS -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Impostazioni Motore</h2>
+              <p class="card-sub">Le modifiche vengono applicate al prossimo avvio (o riavvio rapido)</p>
+            </div>
+          </div>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Bilanciamento Automatico (Auto-Weight)</div>
+                <div class="setting-desc">Assegna più connessioni alle reti più veloci in base al throughput misurato.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgAutoWeight" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Unifica reti dello stesso router</div>
+                <div class="setting-desc">Se Ethernet e Wi-Fi sono sullo stesso router, conta la linea una sola volta usando automaticamente la più stabile (Ethernet).</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgDedupRouter" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Anti-Blocco IPv6 per Steam e Telefoni</div>
+                <div class="setting-desc">Disattiva temporaneamente IPv6 su tutte le schede fisiche (Ethernet + Wi-Fi) durante l'aggregazione così Steam non resta bloccato sul blackhole IPv6 di net-merge. Ripristinato automaticamente allo stop.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgForceIpv4" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Cool-Down Telefoni</div>
+                <div class="setting-desc">Limita la banda dei telefoni dopo 3 min di carico intenso per evitare surriscaldamento.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgPhoneCooling" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row" id="coolMbpsRow">
+              <div class="setting-title">Soglia Cool-Down Telefoni (Mbps)</div>
+              <input type="number" id="cfgPhoneCoolMbps" class="input-sm" min="1" max="500" step="1" value="20" />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-title">MTU Adattatore Virtuale</div>
+              <select id="cfgMtu" class="input-sm">
+                <option value="1420">1420 (Reti mobili 4G/5G)</option>
+                <option value="1500">1500 (Standard)</option>
+                <option value="9000" selected>9000 (Predefinito · Max velocità)</option>
+              </select>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-title">Gestione IPv6</div>
+              <select id="cfgIpv6" class="input-sm">
+                <option value="auto">Auto (Consigliato)</option>
+                <option value="on">Sempre Attivo</option>
+                <option value="off">Solo IPv4</option>
+              </select>
+            </div>
+
+            <div class="setting-row" id="socksRow">
+              <div class="setting-title">Indirizzo Proxy SOCKS5</div>
+              <input type="text" id="cfgSocksListen" class="input-md" value="127.0.0.1:1080" />
+            </div>
+          </div>
+
+          <div class="settings-footer">
+            <button id="saveRestartBtn" class="btn btn-secondary btn-full">Salva e Applica Impostazioni</button>
+          </div>
+        </section>
+
+        <!-- ENGINE LOGS -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Console Motore</h2>
+              <p class="card-sub">Log in tempo reale di net-merge</p>
+            </div>
+            <span id="engineStatePill" class="pill pill-muted">Inattivo</span>
+          </div>
+          <pre id="engineLogs" class="log-box">In attesa di avvio...</pre>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

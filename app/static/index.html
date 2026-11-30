@@ -76,6 +76,24 @@
       </div>
     </section>
 
+    <!-- OPTIONAL USB TETHERING DRIVER PROMPT (OPT-IN ONLY) -->
+    <section id="driverPromptBanner" class="driver-banner hidden" aria-live="polite">
+      <div class="driver-banner-info">
+        <div class="update-title">
+          <span class="pill pill-phone">Tethering USB</span>
+          <strong id="driverPromptTitle">Driver USB iPhone non rilevati su questo PC</strong>
+        </div>
+        <div id="driverPromptDesc" class="driver-banner-desc">
+          Windows include già i driver Android (RNDIS), ma per collegare un <strong>iPhone via cavo USB</strong> servono i driver Apple ufficiali. Vuoi installarli adesso?
+        </div>
+      </div>
+      <div class="driver-banner-actions">
+        <button id="promptInstallItunesBtn" class="btn btn-accent btn-sm">🍎 Installa Driver Apple</button>
+        <button id="promptOpenStoreBtn" class="btn btn-secondary btn-sm">Microsoft Store</button>
+        <button id="promptDismissDriversBtn" class="btn btn-ghost btn-sm">Non ora</button>
+      </div>
+    </section>
+
     <!-- TOAST -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
@@ -237,6 +255,49 @@
           </div>
         </section>
 
+        <!-- USB TETHERING DRIVERS -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Driver Tethering USB</h2>
+              <p class="card-sub">Stato driver per iPhone e Android (installazione sempre opzionale)</p>
+            </div>
+            <button id="recheckDriversBtn" class="btn btn-sm btn-ghost">🔄 Ricontrolla</button>
+          </div>
+
+          <div class="driver-list">
+            <div class="driver-item">
+              <div class="driver-item-head">
+                <span class="driver-item-title">🍎 iPhone USB (Apple)</span>
+                <span id="drvAppleBadge" class="pill pill-muted">Verifica...</span>
+              </div>
+              <div id="drvAppleDetail" class="driver-item-desc">Controllo driver Apple Mobile Device Ethernet...</div>
+              <div id="drvAppleActions" class="driver-item-actions hidden">
+                <button id="drvInstallItunesBtn" class="btn btn-sm btn-accent">Installa Driver Apple (winget)</button>
+                <button id="drvInstallDevicesBtn" class="btn btn-sm btn-secondary">Dispositivi Apple (Store)</button>
+              </div>
+            </div>
+
+            <div class="driver-item">
+              <div class="driver-item-head">
+                <span class="driver-item-title">🤖 Android USB (RNDIS)</span>
+                <span id="drvAndroidBadge" class="pill pill-muted">Verifica...</span>
+              </div>
+              <div id="drvAndroidDetail" class="driver-item-desc">Controllo driver Windows RNDIS...</div>
+              <div class="driver-item-actions">
+                <button id="drvScanUsbBtn" class="btn btn-sm btn-ghost">🔍 Scansiona USB</button>
+                <button id="drvWinUpdateBtn" class="btn btn-sm btn-ghost">Driver Windows Update</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="drvErrDevicesBox" class="drv-err-box hidden"></div>
+          <div id="drvInstallStatusBox" class="drv-install-box hidden">
+            <div id="drvInstallPhase" class="drv-install-phase"></div>
+            <pre id="drvInstallLog" class="drv-install-log"></pre>
+          </div>
+        </section>
+
         <!-- ENGINE SETTINGS -->
         <section class="card">
           <div class="card-header">
@@ -276,6 +337,17 @@
               </div>
               <label class="switch">
                 <input type="checkbox" id="cfgForceIpv4" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Controlla driver Tethering USB all'avvio</div>
+                <div class="setting-desc">Verifica se mancano i driver USB (es. iPhone) e chiede se vuoi installarli. Non installa mai nulla senza consenso.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgAutoCheckDrivers" checked />
                 <span class="slider"></span>
               </label>
             </div>

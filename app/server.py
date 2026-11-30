@@ -19,6 +19,7 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from drivers import UsbDriverManager
 from net_manager import NetworkManager
 from speedtest import MultiConnectionSpeedtest
 from updater import AppUpdater
@@ -29,6 +30,7 @@ STATIC_DIR = get_static_dir()
 manager: NetworkManager
 speedtester: MultiConnectionSpeedtest
 updater: AppUpdater
+driver_manager: UsbDriverManager
 
 
 def _json_response(handler: BaseHTTPRequestHandler, data: Any, status: int = 200) -> None:
@@ -72,11 +74,16 @@ class AppHandler(BaseHTTPRequestHandler):
             snap = manager.get_snapshot()
             snap["speedtest"] = speedtester.get_state()
             snap["update"] = updater.get_state()
+            snap["drivers"] = driver_manager.get_state()
             _json_response(self, snap)
             return
 
         if path == "/api/update":
             _json_response(self, updater.get_state())
+            return
+
+        if path == "/api/drivers":
+            _json_response(self, driver_manager.get_state())
             return
 
         if path == "/api/policy":
@@ -201,6 +208,17 @@ class AppHandler(BaseHTTPRequestHandler):
             _json_response(self, res)
             return
 
+        if path == "/api/drivers/check":
+            res = driver_manager.check_async()
+            _json_response(self, res)
+            return
+
+        if path == "/api/drivers/install":
+            target = str(body.get("target") or "").strip()
+            res = driver_manager.install_driver(target)
+            _json_response(self, res)
+            return
+
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def _handle_sse(self) -> None:
@@ -215,6 +233,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 snap = manager.get_snapshot()
                 snap["speedtest"] = speedtester.get_state()
                 snap["update"] = updater.get_state()
+                snap["drivers"] = driver_manager.get_state()
                 payload = f"data: {json.dumps(snap, ensure_ascii=False)}\n\n".encode("utf-8")
                 self.wfile.write(payload)
                 self.wfile.flush()
@@ -247,10 +266,12 @@ def open_app_window(url: str) -> None:
 
 
 def create_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    global manager, speedtester, updater
+    global manager, speedtester, updater, driver_manager
     manager = NetworkManager()
     speedtester = MultiConnectionSpeedtest()
     updater = AppUpdater(on_before_replace=manager.shutdown)
+    auto_drv = bool(manager.get_config().get("auto_check_usb_drivers", True))
+    driver_manager = UsbDriverManager(auto_check=auto_drv)
     return ThreadingHTTPServer((host, port), AppHandler)
 
 

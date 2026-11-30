@@ -178,6 +178,7 @@
     $("cfgAutoWeight").checked = Boolean(cfg.auto_weight);
     $("cfgDedupRouter").checked = cfg.dedup_same_router !== false;
     $("cfgForceIpv4").checked = cfg.force_ipv4_anti_bypass !== false;
+    $("cfgAutoCheckDrivers").checked = cfg.auto_check_usb_drivers !== false;
     $("cfgPhoneCooling").checked = Boolean(cfg.phone_cooling);
     $("cfgPhoneCoolMbps").value = cfg.phone_cool_mbps ?? 20;
     $("cfgMtu").value = String(cfg.mtu || 9000);
@@ -714,6 +715,103 @@
     }
   }
 
+  function renderDrivers(snap) {
+    const drv = snap.drivers;
+    if (!drv) return;
+    const cfg = snap.config || {};
+
+    // Recheck button state
+    const recheckBtn = $("recheckDriversBtn");
+    recheckBtn.disabled = Boolean(drv.checking || drv.installing);
+    recheckBtn.textContent = drv.checking ? "Controllo..." : "🔄 Ricontrolla";
+
+    // Apple row
+    const apple = drv.apple || {};
+    const appleBadge = $("drvAppleBadge");
+    if (!drv.checked) {
+      appleBadge.textContent = "Verifica...";
+      appleBadge.className = "pill pill-muted";
+    } else if (apple.installed) {
+      appleBadge.textContent = "Installato ✓";
+      appleBadge.className = "pill pill-ok";
+    } else {
+      appleBadge.textContent = "Mancante";
+      appleBadge.className = "pill pill-warn";
+    }
+    $("drvAppleDetail").textContent = apple.detail || "";
+
+    const appleActions = $("drvAppleActions");
+    if (drv.checked && !apple.installed) {
+      appleActions.classList.remove("hidden");
+    } else {
+      appleActions.classList.add("hidden");
+    }
+    $("drvInstallItunesBtn").disabled = Boolean(drv.installing);
+    $("drvInstallDevicesBtn").disabled = Boolean(drv.installing);
+
+    // Android row
+    const android = drv.android || {};
+    const androidBadge = $("drvAndroidBadge");
+    if (!drv.checked) {
+      androidBadge.textContent = "Verifica...";
+      androidBadge.className = "pill pill-muted";
+    } else if (android.installed) {
+      androidBadge.textContent = "Pronto ✓";
+      androidBadge.className = "pill pill-ok";
+    } else {
+      androidBadge.textContent = "Da verificare";
+      androidBadge.className = "pill pill-warn";
+    }
+    $("drvAndroidDetail").textContent = android.detail || "";
+
+    // USB error devices box
+    const errBox = $("drvErrDevicesBox");
+    const errDevs = drv.error_devices || [];
+    if (errDevs.length) {
+      errBox.classList.remove("hidden");
+      errBox.innerHTML =
+        `<strong>⚠ Dispositivi USB con driver mancante/errore:</strong> ` +
+        errDevs.map((d) => escapeHtml(d.name)).join(", ");
+    } else {
+      errBox.classList.add("hidden");
+    }
+
+    // Live install progress/log box
+    const instBox = $("drvInstallStatusBox");
+    if (drv.installing || drv.install_phase || drv.last_error) {
+      instBox.classList.remove("hidden");
+      $("drvInstallPhase").textContent = drv.last_error || drv.install_phase || "Installazione in corso...";
+      $("drvInstallLog").textContent = (drv.install_log || []).join("\n");
+    } else {
+      instBox.classList.add("hidden");
+    }
+
+    // Optional startup prompt banner (only if user allows auto-check and hasn't dismissed it)
+    const promptBanner = $("driverPromptBanner");
+    const shouldPrompt =
+      drv.checked &&
+      cfg.auto_check_usb_drivers !== false &&
+      !cfg.dismiss_driver_prompt &&
+      !drv.installing &&
+      (!apple.installed || errDevs.length > 0);
+
+    if (shouldPrompt) {
+      promptBanner.classList.remove("hidden");
+      if (!apple.installed) {
+        $("driverPromptTitle").textContent = "Driver USB iPhone non rilevati su questo PC";
+        $("driverPromptDesc").innerHTML =
+          "Windows include già i driver Android (RNDIS), ma per usare un <strong>iPhone via cavo USB</strong> servono i driver ufficiali Apple. Vuoi installarli adesso?";
+      } else {
+        $("driverPromptTitle").textContent = "Dispositivo USB con driver mancante rilevato";
+        $("driverPromptDesc").innerHTML =
+          `Rilevato hardware USB con errore (${escapeHtml(errDevs[0].name)}). Puoi avviare la ricerca driver o installare i driver Apple.`;
+      }
+      $("promptInstallItunesBtn").disabled = Boolean(drv.installing);
+    } else {
+      promptBanner.classList.add("hidden");
+    }
+  }
+
   function applySnapshot(snap) {
     state.snapshot = snap;
     renderHeaderAndKpis(snap);
@@ -723,6 +821,7 @@
     renderBypassBanner(snap);
     renderAdapters(snap);
     renderSpeedtest(snap.speedtest);
+    renderDrivers(snap);
     renderUpdate(snap.update);
     renderLogs(snap.logs);
   }
@@ -965,12 +1064,38 @@
       fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
     });
 
+    // USB Tethering Drivers actions (100% opt-in)
+    async function triggerDriverInstall(target) {
+      const res = await apiPost("/api/drivers/install", { target });
+      showToast(res.message, res.ok ? "ok" : "err");
+      fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+    }
+
+    $("recheckDriversBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/drivers/check", {});
+      showToast(res.message, "ok");
+    });
+
+    $("drvInstallItunesBtn").addEventListener("click", () => triggerDriverInstall("apple_itunes"));
+    $("drvInstallDevicesBtn").addEventListener("click", () => triggerDriverInstall("apple_store_open"));
+    $("drvScanUsbBtn").addEventListener("click", () => triggerDriverInstall("android_scan"));
+    $("drvWinUpdateBtn").addEventListener("click", () => triggerDriverInstall("windows_optional_updates"));
+
+    $("promptInstallItunesBtn").addEventListener("click", () => triggerDriverInstall("apple_itunes"));
+    $("promptOpenStoreBtn").addEventListener("click", () => triggerDriverInstall("apple_store_open"));
+    $("promptDismissDriversBtn").addEventListener("click", async () => {
+      await apiPost("/api/config", { dismiss_driver_prompt: true });
+      $("driverPromptBanner").classList.add("hidden");
+      showToast("Avviso driver nascosto. Puoi sempre installarli dal pannello 'Driver Tethering USB'.", "ok");
+    });
+
     // Save & Apply engine settings
     $("saveRestartBtn").addEventListener("click", async () => {
       const payload = {
         auto_weight: $("cfgAutoWeight").checked,
         dedup_same_router: $("cfgDedupRouter").checked,
         force_ipv4_anti_bypass: $("cfgForceIpv4").checked,
+        auto_check_usb_drivers: $("cfgAutoCheckDrivers").checked,
         phone_cooling: $("cfgPhoneCooling").checked,
         phone_cool_mbps: Number($("cfgPhoneCoolMbps").value || 20),
         mtu: Number($("cfgMtu").value || 9000),

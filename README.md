@@ -5,7 +5,7 @@
 ## Funzionalità principali
 - **Dashboard live in tempo reale**: grafici Download/Upload aggregati e per singola scheda di rete (media mobile anti-picchi).
 - **Rete Unica per router (Ethernet + Wi-Fi)**: rileva automaticamente se Ethernet e Wi-Fi sono collegati allo stesso router, li fonde in una sola scheda scegliendo la connessione più stabile (**Ethernet**) e ti permette di cambiare interfaccia con un clic.
-- **Rilevamento automatico telefoni USB/Hotspot**: collega uno o più telefoni Android (Tethering USB) o iPhone (Hotspot Personale) e vengono agganciati automaticamente entro 2 secondi.
+- **Rilevamento automatico telefoni USB/Hotspot & controllo driver**: rileva Android (Tethering USB) e iPhone (Hotspot Personale), verifica automaticamente se mancano i driver USB Apple/Android e offre l'installazione opzionale con 1 clic, e avvisa se il telefono è ancora collegato allo stesso Wi-Fi del PC.
 - **Anti-Blocco IPv6 per Steam & giochi**: disattiva temporaneamente IPv6 su tutte le schede fisiche durante l'aggregazione per evitare blocchi su Steam/CDN dual-stack quando i telefoni sono solo IPv4, ripristinandolo automaticamente allo stop.
 - **Limitatori di banda condivisi & personalizzabili**: imposta limiti in Mbps (preset o valore custom) condivisi automaticamente tra tutte le interfacce dello stesso router, più **Cool-Down Telefoni** per evitare surriscaldamento.
 - **Modalità Sistema (Tutte le App) e Proxy SOCKS5**: cambio rapido tra aggregazione di sistema via Wintun e proxy locale SOCKS5 (`127.0.0.1:1080`).

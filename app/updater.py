@@ -229,32 +229,95 @@ class AppUpdater:
                 except Exception:
                     pass
 
-            # Write helper batch script that waits for this PID to exit, swaps the .exe, and relaunches
+            # Write a robust PowerShell updater script that:
+            # 1) Waits for BOTH this Python process (PID) AND the PyInstaller --onefile
+            #    parent bootloader (PPID) to fully exit and release locks on current_exe.
+            # 2) Retries replacing current_exe (cross-drive C: -> E: safe, AV-lock safe).
+            # 3) Launches the updated executable via Start-Process and logs to update.log.
             pid = os.getpid()
-            swap_bat = tmp_dir / "apply_update.bat"
-            bat_content = f"""@echo off
-setlocal
-:waitloop
-tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >nul
-    goto waitloop
-)
-timeout /t 1 /nobreak >nul
-move /Y "{new_exe}" "{current_exe}" >nul
-if errorlevel 1 (
-    copy /Y "{new_exe}" "{current_exe}" >nul
-)
-start "" "{current_exe}"
-del "%~f0"
-"""
-            swap_bat.write_text(bat_content, encoding="utf-8")
+            ppid = os.getppid()
+            ps_script = tmp_dir / "apply_update.ps1"
+            log_file = tmp_dir / "update.log"
 
+            def _ps_quote(p: Path) -> str:
+                return str(p).replace("'", "''")
+
+            ps_content = f"""$ErrorActionPreference = 'Continue'
+$log = '{_ps_quote(log_file)}'
+function Write-Log($m) {{
+    Add-Content -Path $log -Value ("[" + (Get-Date -Format 'HH:mm:ss') + "] " + $m) -Encoding UTF8
+}}
+$childPid = {pid}
+$parentPid = {ppid}
+$src = '{_ps_quote(new_exe)}'
+$dst = '{_ps_quote(current_exe)}'
+$dstDir = Split-Path -Parent $dst
+
+Write-Log "Avvio aggiornamento: childPid=$childPid parentPid=$parentPid"
+Write-Log "Origine: $src -> Destinazione: $dst"
+
+# Wait up to 20s for both child Python process and PyInstaller bootloader parent to exit
+for ($i = 0; $i -lt 40; $i++) {{
+    $p1 = Get-Process -Id $childPid -ErrorAction SilentlyContinue
+    $p2 = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    # Only wait on parent if it is actually the same executable (PyInstaller bootloader)
+    if ($p2) {{
+        try {{
+            if ($p2.Path -and ($p2.Path -ne $dst)) {{ $p2 = $null }}
+        }} catch {{
+            $p2 = $null
+        }}
+    }}
+    if (-not $p1 -and -not $p2) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+Start-Sleep -Milliseconds 600
+
+# Retry copy/replace up to 30 times (15s) in case Windows Defender or bootloader holds a brief lock
+$replaced = $false
+for ($k = 1; $k -le 30; $k++) {{
+    try {{
+        Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
+        $replaced = $true
+        Write-Log "File sostituito al tentativo $k."
+        break
+    }} catch {{
+        Write-Log "Tentativo $k fallito: $($_.Exception.Message)"
+        Start-Sleep -Milliseconds 500
+    }}
+}}
+
+if ($replaced) {{
+    Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+    Write-Log "Riavvio di $dst..."
+    try {{
+        Start-Process -FilePath $dst -WorkingDirectory $dstDir
+        Write-Log "Riavvio lanciato con successo."
+    }} catch {{
+        Write-Log "Errore riavvio: $($_.Exception.Message)"
+    }}
+}} else {{
+    Write-Log "ERRORE: impossibile sostituire $dst dopo 30 tentativi."
+}}
+"""
+            ps_script.write_text(ps_content, encoding="utf-8")
+
+            # Use CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP (NEVER mix CREATE_NO_WINDOW with DETACHED_PROCESS!)
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            creationflags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
             subprocess.Popen(
-                ["cmd.exe", "/c", str(swap_bat)],
-                creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    str(ps_script),
+                ],
+                creationflags=creationflags,
                 startupinfo=startupinfo,
                 close_fds=True,
             )
@@ -263,7 +326,7 @@ del "%~f0"
                 self._state["install_progress"] = 100
                 self._state["install_phase"] = "Riavvio in corso..."
 
-            time.sleep(0.7)
+            time.sleep(0.8)
             os._exit(0)
         except Exception as exc:
             with self._lock:

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "NetMerge Studio"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 GITHUB_REPO = "Stilippo/NetMergeStudio"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
 GITHUB_LATEST_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"

@@ -185,6 +185,21 @@ def run_tray_loop(http_server) -> None:
     nid_ref[0] = nid
     shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
 
+    # Ensure auto-updater cleanly removes tray icon and stops net-merge before replacing .exe
+    def _before_update_replace() -> None:
+        if nid_ref[0] is not None:
+            try:
+                shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid_ref[0]))
+                nid_ref[0] = None
+            except Exception:
+                pass
+        try:
+            srv.manager.shutdown()
+        except Exception:
+            pass
+
+    srv.updater._on_before_replace = _before_update_replace
+
     msg = wt.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         user32.TranslateMessage(ctypes.byref(msg))

@@ -169,6 +169,11 @@ class AppHandler(BaseHTTPRequestHandler):
             _json_response(self, res)
             return
 
+        if path == "/api/public-ip/check":
+            res = manager.refresh_public_ips_async(force=True)
+            _json_response(self, res)
+            return
+
         if path == "/api/policy/fix":
             res = manager.apply_windows_policy_fix()
             _json_response(self, res)

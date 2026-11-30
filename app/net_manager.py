@@ -125,6 +125,9 @@ class NetworkManager:
         self._adapters_cache: List[Dict[str, Any]] = []
         self._win_adapters: Dict[str, Dict[str, Any]] = {}
         self._netmerge_list: Dict[str, Dict[str, Any]] = {}
+        self._public_ips: Dict[str, Dict[str, Any]] = {}  # name -> {"local_ip", "public_ip", "checked_at"}
+        self._pubip_checking: bool = False
+        self._pubip_last_check: float = 0.0
         self._netmerge_version: str = self._read_version()
         self._policy_status: Dict[str, Any] = {
             "checked": False,
@@ -392,7 +395,11 @@ class NetworkManager:
                 name = parts[0].strip()
                 ipv4 = ""
                 ipv6 = ""
+                if_index = 0
                 phone_hint = "(phone hotspot)" in body.lower()
+                idx_m = re.search(r"\(index\s+(\d+)\)", body)
+                if idx_m:
+                    if_index = int(idx_m.group(1))
                 for p in parts[1:]:
                     if p.startswith("v4 "):
                         ipv4 = p[3:].strip()
@@ -403,6 +410,7 @@ class NetworkManager:
                     "netmerge_reason": "Pronta per l'aggregazione",
                     "ipv4": ipv4,
                     "ipv6": ipv6,
+                    "if_index": if_index,
                     "phone_hint": phone_hint,
                 }
             elif line.startswith("skip "):
@@ -511,6 +519,102 @@ class NetworkManager:
             return "ethernet"
         return "other"
 
+    def _probe_single_public_ip(self, local_ip: str, if_index: int) -> str:
+        """
+        Query this exact adapter's public IPv4 using Windows IP_UNICAST_IF (opt 31)
+        so it bypasses Wintun and checks the true internet exit path of each interface.
+        """
+        endpoints = [
+            ("api4.ipify.org", 80, "/"),
+            ("ipv4.icanhazip.com", 80, "/"),
+            ("checkip.amazonaws.com", 80, "/"),
+        ]
+        for host, port, path in endpoints:
+            sock = None
+            try:
+                infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+                if not infos:
+                    continue
+                remote_addr = infos[0][4]
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(3.5)
+                if os.name == "nt" and if_index > 0:
+                    # IP_UNICAST_IF = 31 on Windows (network byte order interface index)
+                    sock.setsockopt(socket.IPPROTO_IP, 31, struct.pack("!I", if_index))
+                sock.bind((local_ip, 0))
+                sock.connect(remote_addr)
+                req = f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: NetMergeStudio\r\nConnection: close\r\n\r\n"
+                sock.sendall(req.encode("ascii"))
+                chunks = []
+                while True:
+                    data = sock.recv(1024)
+                    if not data:
+                        break
+                    chunks.append(data)
+                raw = b"".join(chunks).decode("utf-8", errors="ignore")
+                body = raw.split("\r\n\r\n", 1)[-1].strip().splitlines()
+                if body:
+                    cand = body[0].strip()
+                    ipaddress.IPv4Address(cand)
+                    return cand
+            except Exception:
+                continue
+            finally:
+                if sock:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+        return ""
+
+    def refresh_public_ips_async(self, force: bool = False) -> Dict[str, Any]:
+        now = time.time()
+        with self._lock:
+            if self._pubip_checking:
+                return {"ok": True, "message": "Controllo IP pubblici già in corso..."}
+            if not force and (now - self._pubip_last_check) < 18.0:
+                return {"ok": True, "message": "Controllo già aggiornato."}
+            nm_copy = dict(self._netmerge_list)
+            self._pubip_checking = True
+
+        def _worker() -> None:
+            results: Dict[str, Dict[str, Any]] = {}
+            targets = [
+                (name, info.get("ipv4", ""), int(info.get("if_index", 0) or 0))
+                for name, info in nm_copy.items()
+                if info.get("netmerge_usable") and info.get("ipv4")
+            ]
+
+            def _one(n: str, lip: str, idx: int) -> None:
+                pub = self._probe_single_public_ip(lip, idx)
+                if pub:
+                    results[n] = {"local_ip": lip, "public_ip": pub, "checked_at": time.time()}
+
+            threads = [threading.Thread(target=_one, args=t, daemon=True) for t in targets]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5.0)
+
+            with self._lock:
+                # Keep previous cached IP only if adapter still has same local_ip and probe failed
+                merged = {}
+                for n, lip, _ in targets:
+                    if n in results:
+                        merged[n] = results[n]
+                    elif n in self._public_ips and self._public_ips[n].get("local_ip") == lip:
+                        merged[n] = self._public_ips[n]
+                self._public_ips = merged
+                self._pubip_last_check = time.time()
+                self._pubip_checking = False
+            try:
+                self._sample_once()
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"ok": True, "message": "Verifica IP pubblici avviata su tutte le reti..."}
+
     def _refresh_metadata(self) -> None:
         win = self._query_windows_adapters()
         nm = self._query_netmerge_list()
@@ -519,6 +623,7 @@ class NetworkManager:
             self._win_adapters = win
             self._netmerge_list = nm
             self._policy_status = pol
+        self.refresh_public_ips_async(force=True)
 
     # ------------------------------------------------------------------
     # Telemetry Polling (1Hz)
@@ -540,8 +645,24 @@ class NetworkManager:
                     win = self._query_windows_adapters()
                     nm = self._query_netmerge_list()
                     with self._lock:
+                        prev_usable = {
+                            k: v.get("ipv4")
+                            for k, v in self._netmerge_list.items()
+                            if v.get("netmerge_usable")
+                        }
+                        new_usable = {
+                            k: v.get("ipv4")
+                            for k, v in nm.items()
+                            if v.get("netmerge_usable")
+                        }
                         self._win_adapters = win
                         self._netmerge_list = nm
+                    # Re-check public IPs immediately when a phone/adapter appears or changes IP,
+                    # or periodically every ~20s (in case user toggles phone Wi-Fi on/off!)
+                    if new_usable != prev_usable:
+                        self.refresh_public_ips_async(force=True)
+                    else:
+                        self.refresh_public_ips_async(force=False)
                 except Exception:
                     pass
             try:
@@ -750,6 +871,34 @@ class NetworkManager:
                     "bytes_sent": bytes_sent,
                 }
             )
+
+        # Mask helper so screenshots stay privacy-friendly (e.g. 101.57.229.x)
+        def _mask_ip(ip_str: str) -> str:
+            pts = ip_str.split(".")
+            return f"{pts[0]}.{pts[1]}.{pts[2]}.x" if len(pts) == 4 else ip_str
+
+        # Detect non-shadowed usable adapters that share the exact same PUBLIC IP
+        # (e.g., phone USB tethering while phone is STILL connected to home Wi-Fi!)
+        with self._lock:
+            pub_map = dict(self._public_ips)
+
+        pub_groups: Dict[str, List[Dict[str, Any]]] = {}
+        for a in adapters_out:
+            if not a["usable"] or a.get("dedup_shadowed_by"):
+                a["public_ip_masked"] = ""
+                a["same_public_ip_with"] = []
+                continue
+            pinfo = pub_map.get(a["name"], {})
+            pub = pinfo.get("public_ip", "") if pinfo.get("local_ip") == a["ipv4"] else ""
+            a["public_ip_masked"] = _mask_ip(pub) if pub else ""
+            a["same_public_ip_with"] = []
+            if pub:
+                pub_groups.setdefault(pub, []).append(a)
+
+        for pub, group in pub_groups.items():
+            if len(group) > 1:
+                for a in group:
+                    a["same_public_ip_with"] = [x["display_name"] for x in group if x["name"] != a["name"]]
 
         # Sort: usable first, then phones/wifi/ethernet, then virtual
         kind_order = {"phone": 0, "ethernet": 1, "wifi": 2, "other": 3, "virtual": 4}
@@ -1279,6 +1428,32 @@ class NetworkManager:
         latest = history[-1] if history else {"total_down_mbps": 0.0, "total_up_mbps": 0.0}
         bypassing_apps = self.get_bypassing_apps() if engine.get("running") and engine.get("mode") == "system" else []
 
+        # Build clear user-facing alerts when active non-shadowed networks share the same public IP
+        # (classic case: phone tethered via USB while still connected to home Wi-Fi!)
+        shared_public_ip_alerts: List[Dict[str, Any]] = []
+        seen_pub_masks = set()
+        for a in adapters:
+            if a.get("same_public_ip_with") and a.get("public_ip_masked"):
+                mask = a["public_ip_masked"]
+                if mask in seen_pub_masks:
+                    continue
+                seen_pub_masks.add(mask)
+                group_adapters = [
+                    x for x in adapters
+                    if x.get("usable") and not x.get("dedup_shadowed_by") and x.get("public_ip_masked") == mask
+                ]
+                phones = [x["display_name"] for x in group_adapters if x.get("is_phone")]
+                others = [x["display_name"] for x in group_adapters if not x.get("is_phone")]
+                shared_public_ip_alerts.append(
+                    {
+                        "public_ip_masked": mask,
+                        "adapters": [x["display_name"] for x in group_adapters],
+                        "phones": phones,
+                        "others": others,
+                        "is_phone_on_home_wifi": bool(phones and others),
+                    }
+                )
+
         return {
             "engine": engine,
             "summary": {
@@ -1290,6 +1465,7 @@ class NetworkManager:
             },
             "adapters": adapters,
             "bypassing_apps": bypassing_apps,
+            "shared_public_ip_alerts": shared_public_ip_alerts,
             "history": history,
             "policy": policy,
             "config": cfg,

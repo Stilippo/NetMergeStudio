@@ -193,6 +193,7 @@
     const metaParts = [];
     if (a.description) metaParts.push(a.description);
     if (a.ipv4) metaParts.push(`IP ${a.ipv4}`);
+    if (a.public_ip_masked) metaParts.push(`Uscita ${a.public_ip_masked}`);
     if (a.link_speed) metaParts.push(a.link_speed);
     if (a.nm_total > 0 || a.nm_active > 0) {
       metaParts.push(
@@ -243,6 +244,7 @@
         const metaEl = container.querySelector(`[data-meta="${esc}"]`);
         const badgeEl = container.querySelector(`[data-limit-badge="${esc}"]`);
         const bypassEl = container.querySelector(`[data-bypass-badge="${esc}"]`);
+        const samePubEl = container.querySelector(`[data-samepub-badge="${esc}"]`);
         if (downEl) downEl.textContent = `${formatSpeed(a.down_mbps)} Mbps`;
         if (upEl) upEl.textContent = `${formatSpeed(a.up_mbps)} Mbps`;
         if (metaEl) metaEl.textContent = buildAdapterMeta(a);
@@ -265,6 +267,17 @@
             bypassEl.classList.remove("hidden");
           } else {
             bypassEl.classList.add("hidden");
+          }
+        }
+        if (samePubEl) {
+          const peers = a.same_public_ip_with || [];
+          if (peers.length && !a.dedup_shadowed_by) {
+            samePubEl.textContent = a.is_phone
+              ? `⚠️ Stesso Wi-Fi di ${peers[0]}! Spegni Wi-Fi sul telefono`
+              : `⚠️ Stessa linea Internet di ${peers[0]}`;
+            samePubEl.classList.remove("hidden");
+          } else {
+            samePubEl.classList.add("hidden");
           }
         }
 
@@ -314,6 +327,14 @@
         const showBypass = Boolean(snap.engine?.running && !isShadowed && directMbps >= 3.0);
         const bypassPill = `<span class="pill pill-warn ${showBypass ? "" : "hidden"}" data-bypass-badge="${escapeHtml(a.name)}" title="Traffico diretto che non sta passando attraverso net-merge (quindi ignora il limitatore). Usa Cattura qui sopra o metti in pausa e riprendi il download.">⚡ Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)</span>`;
 
+        const pubPeers = a.same_public_ip_with || [];
+        const samePubText = pubPeers.length
+          ? a.is_phone
+            ? `⚠️ Stesso Wi-Fi di ${pubPeers[0]}! Spegni Wi-Fi sul telefono`
+            : `⚠️ Stessa linea Internet di ${pubPeers[0]}`
+          : "";
+        const samePubPill = `<span class="pill pill-danger ${pubPeers.length && !isShadowed ? "" : "hidden"}" data-samepub-badge="${escapeHtml(a.name)}" title="Questa rete esce su Internet con lo stesso IP pubblico di ${escapeHtml(pubPeers.join(", "))}, quindi non aggiunge banda reale!">${escapeHtml(samePubText)}</span>`;
+
         const sameRouterPill =
           !isShadowed && a.router_members && a.router_members.length > 1
             ? `<span class="pill pill-info" title="Ethernet e Wi-Fi sono sullo stesso router: unite in una sola rete">Rete Unica (${a.router_members.length} vie)</span>`
@@ -356,6 +377,7 @@
                     ${sameRouterPill}
                     ${limitPill}
                     ${bypassPill}
+                    ${samePubPill}
                   </div>
                   <div class="adapter-meta" data-meta="${escapeHtml(a.name)}">${escapeHtml(buildAdapterMeta(a))}</div>
                 </div>
@@ -670,11 +692,34 @@
       .join("");
   }
 
+  function renderSameWifiBanner(snap) {
+    const banner = $("sameWifiBanner");
+    const alerts = snap.shared_public_ip_alerts || [];
+    if (!alerts.length) {
+      banner.classList.add("hidden");
+      return;
+    }
+
+    const first = alerts[0];
+    banner.classList.remove("hidden");
+    if (first.is_phone_on_home_wifi) {
+      $("sameWifiTitle").textContent = "⚠️ Telefono collegato alla stessa rete Wi-Fi del computer!";
+      $("sameWifiDetail").innerHTML =
+        `Il telefono <strong>${escapeHtml(first.phones.join(", "))}</strong> sta uscendo su Internet con lo stesso IP pubblico di <strong>${escapeHtml(first.others.join(", "))}</strong> (${escapeHtml(first.public_ip_masked)}). ` +
+        `Così non aggiunge velocità reale: <strong>disattiva il Wi-Fi sul telefono</strong> per passare ai dati mobili 4G/5G!`;
+    } else {
+      $("sameWifiTitle").textContent = "⚠️ Due reti attive condividono la stessa linea Internet!";
+      $("sameWifiDetail").innerHTML =
+        `Le interfacce <strong>${escapeHtml(first.adapters.join(" + "))}</strong> escono con lo stesso IP pubblico (${escapeHtml(first.public_ip_masked)}), quindi condividono lo stesso router/linea e non sommano la velocità.`;
+    }
+  }
+
   function applySnapshot(snap) {
     state.snapshot = snap;
     renderHeaderAndKpis(snap);
     syncSettings(snap.config || {});
     renderChart(snap);
+    renderSameWifiBanner(snap);
     renderBypassBanner(snap);
     renderAdapters(snap);
     renderSpeedtest(snap.speedtest);
@@ -791,6 +836,25 @@
     $("showVirtualToggle").addEventListener("change", (e) => {
       state.showVirtual = Boolean(e.target.checked);
       if (state.snapshot) renderAdapters(state.snapshot);
+    });
+
+    // Manual re-check of per-adapter public IPs (same-WiFi phone detection)
+    $("recheckPubIpBtn").addEventListener("click", async () => {
+      const btn = $("recheckPubIpBtn");
+      btn.disabled = true;
+      btn.textContent = "Controllo...";
+      try {
+        const res = await apiPost("/api/public-ip/check", {});
+        showToast(res.message, "ok");
+        setTimeout(() => {
+          fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+          btn.disabled = false;
+          btn.textContent = "🔄 Ricontrolla Ora";
+        }, 2500);
+      } catch (_) {
+        btn.disabled = false;
+        btn.textContent = "🔄 Ricontrolla Ora";
+      }
     });
 
     // Capture bypassing direct TCP connections into net-merge

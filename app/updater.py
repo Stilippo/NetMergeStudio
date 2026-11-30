@@ -289,6 +289,11 @@ for ($k = 1; $k -le 30; $k++) {{
 
 if ($replaced) {{
     Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue
+    # Critical for PyInstaller --onefile: strip any inherited _PYI_* / _MEI* env vars
+    # so the relaunched executable starts as a fresh top-level bootloader process!
+    Get-ChildItem Env: | Where-Object {{ $_.Name -like '_PYI*' -or $_.Name -like '_MEI*' -or $_.Name -eq 'TCL_LIBRARY' -or $_.Name -eq 'TK_LIBRARY' }} | ForEach-Object {{
+        Remove-Item -Path ("Env:" + $_.Name) -ErrorAction SilentlyContinue
+    }}
     Write-Log "Riavvio di $dst..."
     try {{
         Start-Process -FilePath $dst -WorkingDirectory $dstDir
@@ -301,6 +306,13 @@ if ($replaced) {{
 }}
 """
             ps_script.write_text(ps_content, encoding="utf-8")
+
+            # Clean environment: strip PyInstaller's _PYI_* and _MEI* variables before spawning updater
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if not k.upper().startswith("_PYI") and not k.upper().startswith("_MEI")
+            }
 
             # Use CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP (NEVER mix CREATE_NO_WINDOW with DETACHED_PROCESS!)
             startupinfo = subprocess.STARTUPINFO()
@@ -317,6 +329,7 @@ if ($replaced) {{
                     "-File",
                     str(ps_script),
                 ],
+                env=clean_env,
                 creationflags=creationflags,
                 startupinfo=startupinfo,
                 close_fds=True,

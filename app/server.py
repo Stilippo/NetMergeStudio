@@ -163,6 +163,12 @@ class AppHandler(BaseHTTPRequestHandler):
             _json_response(self, res)
             return
 
+        if path == "/api/capture":
+            proc_name = str(body.get("process_name") or "").strip() or None
+            res = manager.capture_bypassing_connections(proc_name)
+            _json_response(self, res)
+            return
+
         if path == "/api/policy/fix":
             res = manager.apply_windows_policy_fix()
             _json_response(self, res)

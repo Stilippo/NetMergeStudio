@@ -1,14 +1,16 @@
 import ctypes
+import ipaddress
 import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import psutil
@@ -248,6 +250,7 @@ class NetworkManager:
             self._save_config()
 
         # Sync alias & limit with net-merge state-dir for all interfaces of the same router
+        limit_errors: List[str] = []
         if "alias" in patch:
             alias_str = str(patch["alias"] or "").strip()
             for target_name in siblings:
@@ -258,7 +261,9 @@ class NetworkManager:
             except ValueError:
                 val = 0.0
             for target_name in siblings:
-                self._apply_netmerge_limit(target_name, val)
+                ok_lim, msg_lim = self._apply_netmerge_limit(target_name, val)
+                if not ok_lim and msg_lim:
+                    limit_errors.append(f"{target_name}: {msg_lim}")
 
         self._sample_once()
 
@@ -269,7 +274,10 @@ class NetworkManager:
                 self.start_engine(status.get("mode"))
 
         with self._lock:
-            return dict(self._config["adapters"][name])
+            out = dict(self._config["adapters"][name])
+            if limit_errors:
+                out["limit_error"] = "; ".join(limit_errors)
+            return out
 
     def select_router_adapter(self, router_key: str, adapter_name: str) -> Dict[str, Any]:
         with self._lock:
@@ -301,15 +309,17 @@ class NetworkManager:
         except Exception:
             pass
 
-    def _apply_netmerge_limit(self, adapter: str, mbps: float) -> None:
+    def _apply_netmerge_limit(self, adapter: str, mbps: float) -> Tuple[bool, str]:
         if not NET_MERGE_EXE.exists():
-            return
+            return False, "net-merge.exe non trovato"
         val = "0" if mbps <= 0 else (str(int(mbps)) if mbps.is_integer() else f"{mbps:.1f}")
         cmd = [str(NET_MERGE_EXE), "limit", "-state-dir", str(STATE_DIR), adapter, val]
         try:
-            _run_hidden(cmd, timeout=5)
-        except Exception:
-            pass
+            res = _run_hidden(cmd, timeout=5)
+            out = (res.stdout or res.stderr or "").strip()
+            return res.returncode == 0, out
+        except Exception as exc:
+            return False, str(exc)
 
     # ------------------------------------------------------------------
     # Metadata & Windows Policy
@@ -692,6 +702,8 @@ class NetworkManager:
             dedup_shadowed_by = shadowed_by.get(name, "")
 
             live_nm = nm_stats.get(name, {})
+            nm_mbps = float(live_nm.get("nm_mbps", 0.0) or 0.0)
+            direct_bypass_mbps = max(0.0, (down_mbps + up_mbps) - nm_mbps)
 
             # Count towards aggregated real-network total (exclude virtual/wintun double-counting)
             if kind != "virtual" and (usable or (is_up and ipv4 and not ipv4.startswith("169.254."))):
@@ -728,7 +740,8 @@ class NetworkManager:
                     "weight": weight,
                     "down_mbps": round(down_mbps, 2),
                     "up_mbps": round(up_mbps, 2),
-                    "nm_mbps": live_nm.get("nm_mbps", 0.0),
+                    "nm_mbps": nm_mbps,
+                    "direct_bypass_mbps": round(direct_bypass_mbps, 2),
                     "nm_active": live_nm.get("active", 0),
                     "nm_total": live_nm.get("total", 0),
                     "nm_limit": live_nm.get("limit_mbps", 0.0),
@@ -1083,6 +1096,174 @@ class NetworkManager:
         except Exception:
             return []
 
+    def _get_physical_ips(self) -> Dict[str, str]:
+        with self._lock:
+            adapters = list(self._adapters_cache)
+        ip_to_adapter: Dict[str, str] = {}
+        for a in adapters:
+            if a.get("kind") != "virtual" and a.get("ipv4"):
+                ip_to_adapter[a["ipv4"]] = a["name"]
+        return ip_to_adapter
+
+    def _get_netmerge_pids(self) -> set:
+        pids = set()
+        if not psutil:
+            return pids
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                nm = (proc.info.get("name") or "").lower()
+                if nm in ("net-merge.exe", "net-merge-tray.exe"):
+                    pids.add(proc.info["pid"])
+            except Exception:
+                pass
+        return pids
+
+    def get_bypassing_apps(self) -> List[Dict[str, Any]]:
+        """
+        Detect apps that hold ESTABLISHED external IPv4 TCP connections bound directly
+        to physical NIC IPs (not through net-merge's Wintun adapter). Those pre-existing
+        or direct-bound connections ignore both aggregation AND net-merge speed limits.
+        """
+        if not psutil:
+            return []
+        ip_map = self._get_physical_ips()
+        if not ip_map:
+            return []
+        nm_pids = self._get_netmerge_pids()
+        my_pid = os.getpid()
+        by_proc: Dict[str, Dict[str, Any]] = {}
+
+        try:
+            conns = psutil.net_connections(kind="tcp4")
+        except Exception:
+            return []
+
+        for c in conns:
+            if c.status != "ESTABLISHED" or not c.laddr or not c.raddr:
+                continue
+            if c.laddr.ip not in ip_map:
+                continue
+            pid = c.pid or 0
+            if pid in nm_pids or pid == my_pid or pid == 0:
+                continue
+            try:
+                rip = ipaddress.ip_address(c.raddr.ip)
+                if rip.is_private or rip.is_loopback or rip.is_link_local:
+                    continue
+            except Exception:
+                continue
+
+            try:
+                pname = psutil.Process(pid).name()
+            except Exception:
+                pname = f"PID {pid}"
+
+            entry = by_proc.setdefault(
+                pname.lower(),
+                {"process_name": pname, "connections": 0, "adapters": set()},
+            )
+            entry["connections"] += 1
+            entry["adapters"].add(ip_map[c.laddr.ip])
+
+        result = [
+            {
+                "process_name": v["process_name"],
+                "connections": v["connections"],
+                "adapters": sorted(v["adapters"]),
+            }
+            for v in by_proc.values()
+        ]
+        result.sort(key=lambda x: (-x["connections"], x["process_name"].lower()))
+        return result[:10]
+
+    def capture_bypassing_connections(self, process_name: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Reset direct external TCP4 sockets for a given app (or all bypassing apps) via
+        Win32 SetTcpEntry(MIB_TCP_STATE_DELETE_TCB) so downloads started BEFORE net-merge
+        immediately reconnect through net-merge and obey bandwidth limits + aggregation.
+        """
+        if os.name != "nt":
+            return {"ok": False, "message": "Disponibile solo su Windows."}
+        if not is_admin():
+            return {"ok": False, "message": "Richiede privilegi di Amministratore."}
+        if not psutil:
+            return {"ok": False, "message": "Modulo psutil non disponibile."}
+
+        class MIB_TCPROW(ctypes.Structure):
+            _fields_ = [
+                ("dwState", ctypes.c_uint32),
+                ("dwLocalAddr", ctypes.c_uint32),
+                ("dwLocalPort", ctypes.c_uint32),
+                ("dwRemoteAddr", ctypes.c_uint32),
+                ("dwRemotePort", ctypes.c_uint32),
+            ]
+
+        MIB_TCP_STATE_DELETE_TCB = 12
+        iphlpapi = ctypes.windll.iphlpapi
+        ip_map = self._get_physical_ips()
+        nm_pids = self._get_netmerge_pids()
+        my_pid = os.getpid()
+        target_low = (process_name or "").strip().lower()
+
+        closed = 0
+        failed = 0
+        try:
+            conns = psutil.net_connections(kind="tcp4")
+        except Exception as exc:
+            return {"ok": False, "message": f"Impossibile leggere connessioni: {exc}"}
+
+        for c in conns:
+            if c.status != "ESTABLISHED" or not c.laddr or not c.raddr:
+                continue
+            if c.laddr.ip not in ip_map:
+                continue
+            pid = c.pid or 0
+            if pid in nm_pids or pid == my_pid or pid == 0:
+                continue
+            try:
+                rip = ipaddress.ip_address(c.raddr.ip)
+                if rip.is_private or rip.is_loopback or rip.is_link_local:
+                    continue
+            except Exception:
+                continue
+
+            if target_low:
+                try:
+                    pname = psutil.Process(pid).name().lower()
+                except Exception:
+                    continue
+                if pname != target_low:
+                    continue
+
+            try:
+                row = MIB_TCPROW(
+                    dwState=MIB_TCP_STATE_DELETE_TCB,
+                    dwLocalAddr=struct.unpack("<I", socket.inet_aton(c.laddr.ip))[0],
+                    dwLocalPort=socket.htons(c.laddr.port),
+                    dwRemoteAddr=struct.unpack("<I", socket.inet_aton(c.raddr.ip))[0],
+                    dwRemotePort=socket.htons(c.raddr.port),
+                )
+                rc = iphlpapi.SetTcpEntry(ctypes.byref(row))
+                if rc == 0:
+                    closed += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+
+        if closed == 0:
+            return {
+                "ok": False,
+                "message": "Nessuna connessione diretta trovata da riconnettere"
+                + (f" per {process_name}." if process_name else "."),
+            }
+        who = f"di {process_name}" if process_name else "dirette"
+        return {
+            "ok": True,
+            "closed": closed,
+            "message": f"Riconnesse {closed} connessioni {who}: ora rientrano nell'aggregatore e rispettano i limiti!",
+        }
+
     def get_snapshot(self) -> Dict[str, Any]:
         engine = self._query_netmerge_status()
         with self._lock:
@@ -1096,6 +1277,7 @@ class NetworkManager:
         enabled_usable_count = sum(1 for a in adapters if a["usable"] and a["enabled"] and not a.get("dedup_shadowed_by"))
         phone_count = sum(1 for a in adapters if a["is_phone"] and (a["usable"] or a["is_up"]))
         latest = history[-1] if history else {"total_down_mbps": 0.0, "total_up_mbps": 0.0}
+        bypassing_apps = self.get_bypassing_apps() if engine.get("running") and engine.get("mode") == "system" else []
 
         return {
             "engine": engine,
@@ -1107,6 +1289,7 @@ class NetworkManager:
                 "phone_adapters": phone_count,
             },
             "adapters": adapters,
+            "bypassing_apps": bypassing_apps,
             "history": history,
             "policy": policy,
             "config": cfg,

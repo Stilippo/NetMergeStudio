@@ -554,6 +554,73 @@ a.btn {
   margin-bottom: 2px;
 }
 
+.bypass-banner {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 0.82rem;
+}
+
+.bypass-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bypass-banner strong {
+  color: #fbbf24;
+  display: block;
+  margin-bottom: 2px;
+}
+
+.bypass-sub {
+  font-size: 0.77rem;
+  color: #cbd5e1;
+}
+
+.bypass-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.bypass-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 0.77rem;
+  color: #f8fafc;
+}
+
+.bypass-chip button {
+  border: none;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bypass-chip button:hover {
+  background: rgba(245, 158, 11, 0.38);
+}
+
+.limit-apply-btn {
+  padding: 5px 8px !important;
+  flex: 0 0 auto;
+}
+
 /* ADAPTER CARDS */
 .toggle-inline {
   display: inline-flex;

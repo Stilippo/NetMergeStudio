@@ -242,6 +242,7 @@
         const upEl = container.querySelector(`[data-speed-up="${esc}"]`);
         const metaEl = container.querySelector(`[data-meta="${esc}"]`);
         const badgeEl = container.querySelector(`[data-limit-badge="${esc}"]`);
+        const bypassEl = container.querySelector(`[data-bypass-badge="${esc}"]`);
         if (downEl) downEl.textContent = `${formatSpeed(a.down_mbps)} Mbps`;
         if (upEl) upEl.textContent = `${formatSpeed(a.up_mbps)} Mbps`;
         if (metaEl) metaEl.textContent = buildAdapterMeta(a);
@@ -255,6 +256,15 @@
             badgeEl.classList.remove("hidden");
           } else {
             badgeEl.classList.add("hidden");
+          }
+        }
+        if (bypassEl) {
+          const directMbps = Number(a.direct_bypass_mbps || 0);
+          if (snap.engine?.running && !a.dedup_shadowed_by && directMbps >= 3.0) {
+            bypassEl.textContent = `⚡ Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)`;
+            bypassEl.classList.remove("hidden");
+          } else {
+            bypassEl.classList.add("hidden");
           }
         }
 
@@ -300,6 +310,9 @@
 
         const curLimit = Number(a.limit_mbps || 0);
         const limitPill = `<span class="pill pill-warn ${curLimit > 0 && !isShadowed ? "" : "hidden"}" data-limit-badge="${escapeHtml(a.name)}" title="Limite attivo sul traffico aggregato (download + upload)">🔒 Max ${curLimit} Mbps</span>`;
+        const directMbps = Number(a.direct_bypass_mbps || 0);
+        const showBypass = Boolean(snap.engine?.running && !isShadowed && directMbps >= 3.0);
+        const bypassPill = `<span class="pill pill-warn ${showBypass ? "" : "hidden"}" data-bypass-badge="${escapeHtml(a.name)}" title="Traffico diretto che non sta passando attraverso net-merge (quindi ignora il limitatore). Usa Cattura qui sopra o metti in pausa e riprendi il download.">⚡ Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)</span>`;
 
         const sameRouterPill =
           !isShadowed && a.router_members && a.router_members.length > 1
@@ -342,6 +355,7 @@
                     ${usableBadge}
                     ${sameRouterPill}
                     ${limitPill}
+                    ${bypassPill}
                   </div>
                   <div class="adapter-meta" data-meta="${escapeHtml(a.name)}">${escapeHtml(buildAdapterMeta(a))}</div>
                 </div>
@@ -389,7 +403,8 @@
                         .join("")}
                       <option value="custom" ${!isPreset ? "selected" : ""}>Custom...</option>
                     </select>
-                    <input type="number" class="limit-custom-input js-adapter-limit-custom" data-name="${escapeHtml(a.name)}" min="0" max="2000" step="1" placeholder="Mbps" value="${curLimit > 0 ? curLimit : ""}" title="Inserisci un limite personalizzato in Mbps e premi Invio (0 = illimitata)" />
+                    <input type="number" class="limit-custom-input js-adapter-limit-custom" data-name="${escapeHtml(a.name)}" min="0" max="2000" step="1" placeholder="Mbps" value="${curLimit > 0 ? curLimit : ""}" title="Inserisci un limite personalizzato in Mbps (0 = illimitata)" />
+                    <button type="button" class="btn btn-sm btn-secondary limit-apply-btn js-adapter-limit-apply" data-name="${escapeHtml(a.name)}" title="Applica limite personalizzato">✓</button>
                   </div>
                 </div>
 
@@ -626,11 +641,41 @@
     }
   }
 
+  function renderBypassBanner(snap) {
+    const banner = $("bypassBanner");
+    const listEl = $("bypassAppsList");
+    const apps = snap.bypassing_apps || [];
+    const hasHighBypass = (snap.adapters || []).some(
+      (a) => !a.dedup_shadowed_by && Number(a.direct_bypass_mbps || 0) >= 3.0
+    );
+    const hasAnyLimit = (snap.adapters || []).some(
+      (a) => !a.dedup_shadowed_by && Number(a.limit_mbps || 0) > 0
+    );
+
+    if (!snap.engine?.running || !apps.length || (!hasHighBypass && !hasAnyLimit && apps.length < 2)) {
+      banner.classList.add("hidden");
+      return;
+    }
+
+    banner.classList.remove("hidden");
+    listEl.innerHTML = apps
+      .map(
+        (app) => `
+          <span class="bypass-chip">
+            <span><strong>${escapeHtml(app.process_name)}</strong> · ${app.connections} conn (${escapeHtml((app.adapters || []).join(", "))})</span>
+            <button type="button" class="js-capture-app" data-proc="${escapeHtml(app.process_name)}">🔄 Cattura</button>
+          </span>
+        `
+      )
+      .join("");
+  }
+
   function applySnapshot(snap) {
     state.snapshot = snap;
     renderHeaderAndKpis(snap);
     syncSettings(snap.config || {});
     renderChart(snap);
+    renderBypassBanner(snap);
     renderAdapters(snap);
     renderSpeedtest(snap.speedtest);
     renderUpdate(snap.update);
@@ -748,6 +793,22 @@
       if (state.snapshot) renderAdapters(state.snapshot);
     });
 
+    // Capture bypassing direct TCP connections into net-merge
+    $("captureAllBtn").addEventListener("click", async () => {
+      const res = await apiPost("/api/capture", {});
+      showToast(res.message, res.ok ? "ok" : "err");
+      fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+    });
+
+    $("bypassAppsList").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".js-capture-app");
+      if (!btn) return;
+      const proc = btn.dataset.proc;
+      const res = await apiPost("/api/capture", { process_name: proc });
+      showToast(res.message, res.ok ? "ok" : "err");
+      fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+    });
+
     // Delegated adapter events
     const adaptersList = $("adaptersList");
 
@@ -797,6 +858,26 @@
     });
 
     adaptersList.addEventListener("click", async (e) => {
+      const applyLimBtn = e.target.closest(".js-adapter-limit-apply");
+      if (applyLimBtn) {
+        const name = applyLimBtn.dataset.name;
+        const cust = adaptersList.querySelector(`.js-adapter-limit-custom[data-name="${CSS.escape(name)}"]`);
+        const val = Math.max(0, Number(cust ? cust.value : 0) || 0);
+        state.pendingAdapterSave = true;
+        try {
+          const res = await apiPost("/api/adapter", { name, limit_mbps: val });
+          if (res.adapter && res.adapter.limit_error) {
+            showToast(`Errore limite ${name}: ${res.adapter.limit_error}`, "err");
+          } else {
+            showToast(val > 0 ? `Limite ${name} impostato a ${val} Mbps.` : `Limite ${name} rimosso (Illimitata).`);
+          }
+        } finally {
+          state.pendingAdapterSave = false;
+        }
+        fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
+        return;
+      }
+
       const routerBtn = e.target.closest(".js-router-select");
       if (routerBtn) {
         const routerKey = routerBtn.dataset.routerKey;

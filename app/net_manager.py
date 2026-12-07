@@ -65,6 +65,34 @@ VIRTUAL_KEYWORDS = [
     "bluetooth",
 ]
 
+AUTO_CAPTURE_PROCESSES = {
+    "epicgameslauncher.exe",
+    "epicwebhelper.exe",
+    "steam.exe",
+    "steamwebhelper.exe",
+    "battle.net.exe",
+    "agent.exe",
+    "eadesktop.exe",
+    "eabackgroundservice.exe",
+    "origin.exe",
+    "upc.exe",
+    "ubisoftconnect.exe",
+    "galaxyclient.exe",
+    "xboxpcapp.exe",
+    "gamingservices.exe",
+    "riotclientservices.exe",
+    "qbittorrent.exe",
+    "utorrent.exe",
+    "bittorrent.exe",
+    "deluge.exe",
+    "transmission-qt.exe",
+    "aria2c.exe",
+    "idman.exe",
+    "jdownloader2.exe",
+    "curl.exe",
+    "wget.exe",
+}
+
 
 def is_admin() -> bool:
     try:
@@ -99,6 +127,7 @@ def default_config() -> Dict[str, Any]:
         "auto_weight": True,
         "ipv6": "auto",  # "auto" | "on" | "off"
         "force_ipv4_anti_bypass": True,
+        "auto_capture_downloaders": True,
         "mtu": 9000,
         "dedup_same_router": True,
         "auto_check_usb_drivers": True,
@@ -148,6 +177,8 @@ class NetworkManager:
         self._stop_event = threading.Event()
         self._meta_counter = 5
         self._disabled_ipv6_adapters: List[str] = []
+        self._ipv6_orig_adapters: set = set()
+        self._last_auto_capture: str = ""
         self._sample_once()
 
         self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
@@ -213,6 +244,7 @@ class NetworkManager:
                 "auto_weight",
                 "ipv6",
                 "force_ipv4_anti_bypass",
+                "auto_capture_downloaders",
                 "mtu",
                 "dedup_same_router",
                 "auto_check_usb_drivers",
@@ -479,11 +511,12 @@ class NetworkManager:
         script = (
             "New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WcmSvc\\GroupPolicy' -Force | Out-Null; "
             "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WcmSvc\\GroupPolicy' "
-            "-Name 'fMinimizeConnections' -Type DWord -Value 0"
+            "-Name 'fMinimizeConnections' -Type DWord -Value 0; "
+            "Restart-Service -Name 'WcmSvc' -Force -ErrorAction SilentlyContinue"
         )
         try:
             if is_admin():
-                res = _run_hidden(["powershell", "-NoProfile", "-Command", script], timeout=8)
+                res = _run_hidden(["powershell", "-NoProfile", "-Command", script], timeout=12)
                 if res.returncode != 0:
                     return {"ok": False, "message": (res.stderr or res.stdout).strip()}
             else:
@@ -501,13 +534,24 @@ class NetworkManager:
             status = self.check_windows_policy()
             return {
                 "ok": bool(status.get("ok")),
-                "message": "Policy Windows aggiornata! Ora Wi-Fi, Ethernet e telefoni USB possono restare connessi contemporaneamente."
+                "message": "Policy Windows aggiornata e servizio WcmSvc riavviato! Wi-Fi, Ethernet e telefoni USB ora restano connessi insieme (se il PC dovesse ancora scollegare il Wi-Fi, riavvia Windows una volta)."
                 if status.get("ok")
                 else "Modifica inviata, ma il valore non risulta ancora 0.",
                 "policy": status,
             }
         except Exception as exc:
             return {"ok": False, "message": f"Errore durante l'applicazione del fix: {exc}"}
+
+    @staticmethod
+    def _has_global_ipv6(addr: str) -> bool:
+        s = (addr or "").split("%", 1)[0].strip()
+        if not s:
+            return False
+        try:
+            ip = ipaddress.IPv6Address(s)
+            return bool(ip.is_global)
+        except ValueError:
+            return False
 
     def _classify_adapter(self, name: str, desc: str, is_virtual: bool, phone_hint: bool) -> str:
         low_name = name.lower()
@@ -683,6 +727,7 @@ class NetworkManager:
         with self._lock:
             win_map = dict(self._win_adapters)
             nm_map = dict(self._netmerge_list)
+            pub_map = dict(self._public_ips)
             cfg_adapters = self._config.get("adapters", {})
             prev_counters = self._prev_counters
             dt = max(now - self._prev_time, 0.2) if self._prev_time > 0 else 1.0
@@ -697,7 +742,7 @@ class NetworkManager:
         nm_stats = self._parse_engine_stats()
         dedup_enabled = bool(self._config.get("dedup_same_router", True))
 
-        # Group usable adapters by router key (Default Gateway or /24 IPv4 subnet)
+        # Group usable non-phone adapters by router key (Default Gateway or /24 IPv4 subnet)
         router_groups: Dict[str, List[Dict[str, Any]]] = {}
         for name in sorted(all_names):
             nm_info = nm_map.get(name, {})
@@ -714,6 +759,12 @@ class NetworkManager:
             is_virtual = bool(win_info.get("virtual", False))
             phone_hint = bool(nm_info.get("phone_hint", False))
             kind = self._classify_adapter(name, desc, is_virtual, phone_hint)
+            user_cfg = cfg_adapters.get(name, {})
+            is_phone_override = user_cfg.get("is_phone", None)
+            is_phone = (kind == "phone") if is_phone_override is None else bool(is_phone_override)
+            # Never deduplicate/shadow phone tethers against home Ethernet/Wi-Fi
+            if is_phone:
+                continue
             st = if_stats.get(name)
             speed_val = st.speed if st and st.speed else 0
             # Stability rank: Ethernet (0) > Phone USB (1) > Wi-Fi (2) > Other (3)
@@ -726,44 +777,72 @@ class NetworkManager:
                 }
             )
 
-        # Pick the single active adapter per router group (user preference or most stable)
+        # Pick the single active adapter per router group (user preference or most stable),
+        # splitting out subgroups if adapters on the same local gateway have known DIFFERENT public IPs.
         router_prefs = self._config.get("router_preferred", {})
         shadowed_by: Dict[str, str] = {}
         same_router_peers: Dict[str, List[str]] = {}
         adapter_router_key: Dict[str, str] = {}
         adapter_router_members: Dict[str, List[Dict[str, Any]]] = {}
 
+        def _apply_router_subgroup(rkey: str, sub_members: List[Dict[str, Any]]) -> None:
+            for m in sub_members:
+                adapter_router_key[m["name"]] = rkey
+            if len(sub_members) <= 1:
+                return
+            sub_members.sort(key=lambda m: (m["rank"], -m["speed"], m["name"].lower()))
+            pref = router_prefs.get(rkey)
+            winner = pref if pref and any(m["name"] == pref for m in sub_members) else sub_members[0]["name"]
+            member_summaries = []
+            for m in sub_members:
+                nm = m["name"]
+                wi = win_map.get(nm, {})
+                st_m = if_stats.get(nm)
+                member_summaries.append(
+                    {
+                        "name": nm,
+                        "kind": self._classify_adapter(
+                            nm,
+                            wi.get("description", ""),
+                            bool(wi.get("virtual", False)),
+                            bool(nm_map.get(nm, {}).get("phone_hint", False)),
+                        ),
+                        "link_speed": wi.get("link_speed") or (f"{st_m.speed} Mbps" if st_m and st_m.speed else ""),
+                        "active": nm == winner,
+                        "recommended": nm == sub_members[0]["name"],
+                    }
+                )
+            for m in sub_members:
+                same_router_peers[m["name"]] = [x["name"] for x in sub_members if x["name"] != m["name"]]
+                adapter_router_members[m["name"]] = member_summaries
+                if m["name"] != winner and dedup_enabled:
+                    shadowed_by[m["name"]] = winner
+
         for key, members in router_groups.items():
+            if len(members) <= 1:
+                _apply_router_subgroup(key, members)
+                continue
+            member_pubs: Dict[str, str] = {}
             for m in members:
-                adapter_router_key[m["name"]] = key
-            if len(members) > 1:
-                members.sort(key=lambda m: (m["rank"], -m["speed"], m["name"].lower()))
-                pref = router_prefs.get(key)
-                winner = pref if pref and any(m["name"] == pref for m in members) else members[0]["name"]
-                member_summaries = []
+                mname = m["name"]
+                pinfo = pub_map.get(mname, {})
+                lip = nm_map.get(mname, {}).get("ipv4") or ""
+                if pinfo.get("local_ip") == lip and pinfo.get("public_ip"):
+                    member_pubs[mname] = pinfo["public_ip"]
+            known_pubs = set(member_pubs.values())
+            if len(known_pubs) > 1:
+                # Separate internet lines happen to use the same local gateway IP (e.g. 192.168.1.1)
+                by_pub: Dict[str, List[Dict[str, Any]]] = {}
                 for m in members:
-                    nm = m["name"]
-                    wi = win_map.get(nm, {})
-                    st_m = if_stats.get(nm)
-                    member_summaries.append(
-                        {
-                            "name": nm,
-                            "kind": self._classify_adapter(
-                                nm,
-                                wi.get("description", ""),
-                                bool(wi.get("virtual", False)),
-                                bool(nm_map.get(nm, {}).get("phone_hint", False)),
-                            ),
-                            "link_speed": wi.get("link_speed") or (f"{st_m.speed} Mbps" if st_m and st_m.speed else ""),
-                            "active": nm == winner,
-                            "recommended": nm == members[0]["name"],
-                        }
-                    )
-                for m in members:
-                    same_router_peers[m["name"]] = [x["name"] for x in members if x["name"] != m["name"]]
-                    adapter_router_members[m["name"]] = member_summaries
-                    if m["name"] != winner and dedup_enabled:
-                        shadowed_by[m["name"]] = winner
+                    pub = member_pubs.get(m["name"])
+                    if pub:
+                        by_pub.setdefault(pub, []).append(m)
+                    else:
+                        _apply_router_subgroup(f"{key}|unverified:{m['name']}", [m])
+                for pub, sub in by_pub.items():
+                    _apply_router_subgroup(f"{key}|pub:{pub}", sub)
+            else:
+                _apply_router_subgroup(key, members)
 
         for name in sorted(all_names):
             # Ignore loopback pseudo-interface
@@ -780,7 +859,7 @@ class NetworkManager:
             for a in addrs:
                 if a.family == socket.AF_INET and not ipv4:
                     ipv4 = a.address
-                elif a.family == socket.AF_INET6 and not ipv6 and not a.address.startswith("fe80"):
+                elif a.family == socket.AF_INET6 and not ipv6 and self._has_global_ipv6(a.address):
                     ipv6 = a.address.split("%")[0]
 
             desc = win_info.get("description", "")
@@ -870,6 +949,8 @@ class NetworkManager:
                     "nm_active": live_nm.get("active", 0),
                     "nm_total": live_nm.get("total", 0),
                     "nm_limit": live_nm.get("limit_mbps", 0.0),
+                    "nm_weight": live_nm.get("weight", None),
+                    "nm_failed": live_nm.get("failed", 0),
                     "same_router_with": same_router_with,
                     "bytes_recv": bytes_recv,
                     "bytes_sent": bytes_sent,
@@ -971,33 +1052,133 @@ class NetworkManager:
             "waybar": waybar_data,
             "raw_status": raw_status,
             "last_error": self._last_error,
+            "last_auto_capture": self._last_auto_capture,
         }
+
+    def _compute_ipv6_disable_targets(
+        self,
+        usable_adapters: List[Dict[str, Any]],
+        enabled_usable: List[Dict[str, Any]],
+        ipv6_mode: str,
+        force_ipv4: bool,
+    ) -> List[str]:
+        """
+        Return only the usable adapters that actually need IPv6 temporarily disabled:
+        - Never touch adapters when none have global IPv6 (avoids resetting IPv4-only NICs on Win10).
+        - When ipv6_mode == 'off', or when at least one enabled adapter is IPv4-only while another
+          has global IPv6, return only the adapters that have global IPv6 (or had it disabled by us).
+        """
+        if not force_ipv4:
+            return []
+        with self._lock:
+            prev_orig = set(self._ipv6_orig_adapters)
+        with_v6 = [
+            a["name"]
+            for a in usable_adapters
+            if self._has_global_ipv6(a.get("ipv6", "")) or a["name"] in prev_orig
+        ]
+        if not with_v6:
+            return []
+        with_v6_set = set(with_v6)
+        enabled_without_v6 = [a["name"] for a in enabled_usable if a["name"] not in with_v6_set]
+        if ipv6_mode == "off" or enabled_without_v6:
+            return with_v6
+        return []
+
+    def _wait_adapters_ready(self, names: List[str], timeout_sec: float = 6.0) -> None:
+        if not names:
+            return
+        if not psutil:
+            time.sleep(2.0)
+            return
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            try:
+                stats = psutil.net_if_stats()
+                addrs = psutil.net_if_addrs()
+                all_ready = True
+                for name in names:
+                    st = stats.get(name)
+                    if not st or not st.isup:
+                        all_ready = False
+                        break
+                    has_v4 = any(
+                        a.family == socket.AF_INET and a.address and not a.address.startswith("169.254.")
+                        for a in addrs.get(name, [])
+                    )
+                    if not has_v4:
+                        all_ready = False
+                        break
+                if all_ready:
+                    return
+            except Exception:
+                pass
+            time.sleep(0.25)
 
     def start_engine(self, mode: Optional[str] = None) -> Dict[str, Any]:
         if not NET_MERGE_EXE.exists():
             return {"ok": False, "message": f"File net-merge.exe non trovato in {BASE_DIR}"}
 
-        with self._lock:
-            cfg_pre = json.loads(json.dumps(self._config))
-        chosen_mode_pre = mode or cfg_pre.get("mode", "system")
-        keep_v6 = chosen_mode_pre == "system" and bool(cfg_pre.get("force_ipv4_anti_bypass", True))
-
-        # Stop existing first (keep IPv6 disabled during restart so we don't bounce NICs twice)
-        self.stop_engine(restore_ipv6=not keep_v6)
-        time.sleep(0.4)
+        # Refresh adapter metadata immediately so start uses live interface state
+        try:
+            win = self._query_windows_adapters()
+            nm = self._query_netmerge_list()
+            with self._lock:
+                self._win_adapters = win
+                self._netmerge_list = nm
+            self._sample_once()
+        except Exception:
+            pass
 
         with self._lock:
             cfg = json.loads(json.dumps(self._config))
             adapters = list(self._adapters_cache)
+            already_disabled = list(self._disabled_ipv6_adapters)
 
         chosen_mode = mode or cfg.get("mode", "system")
         if chosen_mode not in ("system", "socks"):
             chosen_mode = "system"
 
+        usable_adapters = [a for a in adapters if a["usable"]]
+        enabled_usable = [a for a in usable_adapters if a["enabled"] and not a.get("dedup_shadowed_by")]
+        if not enabled_usable and usable_adapters:
+            return {
+                "ok": False,
+                "message": "Nessuna scheda di rete abilitata. Attiva almeno una connessione prima di avviare.",
+            }
+
+        ipv6_mode = str(cfg.get("ipv6", "auto"))
+        force_ipv4 = bool(cfg.get("force_ipv4_anti_bypass", True))
+        ipv6_targets: List[str] = []
+        if chosen_mode == "system" and is_admin():
+            ipv6_targets = self._compute_ipv6_disable_targets(
+                usable_adapters, enabled_usable, ipv6_mode, force_ipv4
+            )
+
+        # Stop existing engine without blindly bouncing IPv6 on adapters that should remain IPv6-disabled
+        self.stop_engine(restore_ipv6=False)
+        time.sleep(0.4)
+
+        if is_admin():
+            target_set = set(ipv6_targets)
+            to_restore = [n for n in already_disabled if n not in target_set]
+            to_disable = [n for n in ipv6_targets if n not in set(already_disabled)]
+            if to_restore:
+                self._restore_ipv6_on_adapters(only_names=to_restore)
+            if to_disable:
+                self._disable_ipv6_on_adapters(to_disable)
+                self._wait_adapters_ready(to_disable, timeout_sec=6.0)
+                try:
+                    nm_after = self._query_netmerge_list()
+                    with self._lock:
+                        self._netmerge_list = nm_after
+                    self._sample_once()
+                except Exception:
+                    pass
+
         # Build flags
         subcmd = "run" if chosen_mode == "system" else "socks"
         mtu_val = max(1280, min(9000, int(cfg.get("mtu", 9000) or 9000)))
-        ipv6_mode = str(cfg.get("ipv6", "auto"))
         cmd = [
             str(NET_MERGE_EXE),
             subcmd,
@@ -1019,15 +1200,6 @@ class NetworkManager:
             cmd.extend(["-listen", str(cfg.get("socks_listen", "127.0.0.1:1080"))])
         else:
             cmd.append("-hidden")
-
-        # Enabled adapters filter (-include): automatically excludes same-router duplicates
-        usable_adapters = [a for a in adapters if a["usable"]]
-        enabled_usable = [a for a in usable_adapters if a["enabled"] and not a.get("dedup_shadowed_by")]
-        if not enabled_usable and usable_adapters:
-            return {
-                "ok": False,
-                "message": "Nessuna scheda di rete abilitata. Attiva almeno una connessione prima di avviare.",
-            }
 
         # Sync all saved speed limits to state/limits.json before starting
         for a in usable_adapters:
@@ -1056,19 +1228,6 @@ class NetworkManager:
             cmd.append("-phone-cooling")
             cmd.extend(["-phone-cool", str(float(cfg.get("phone_cool_mbps", 20.0)))])
 
-        # Anti-blackhole IPv6: when running in system mode as Admin, if some physical adapters
-        # have IPv6 (e.g. home Ethernet/Wi-Fi) while another (e.g. phone hotspot) is IPv4-only,
-        # net-merge installs ::/1 + 8000::/1 IPv6 blackhole routes on Wintun. If ANY adapter
-        # (including shadowed Wi-Fi!) still has a global IPv6 address, Windows DNS returns IPv6
-        # first and Steam/games hang in the blackhole! Disabling ms_tcpip6 on ALL usable physical
-        # adapters (including shadowed same-router Wi-Fi) ensures Windows uses IPv4 cleanly,
-        # and ms_tcpip6 is automatically restored on stop/exit/cleanup.
-        if chosen_mode == "system" and cfg.get("force_ipv4_anti_bypass", True) and is_admin():
-            ipv6_targets = [a["name"] for a in usable_adapters]
-            if ipv6_targets:
-                self._disable_ipv6_on_adapters(ipv6_targets)
-                time.sleep(1.2)
-
         # Clear old log file
         try:
             ENGINE_LOG_FILE.write_text(
@@ -1094,13 +1253,22 @@ class NetworkManager:
                 startupinfo=startupinfo,
                 creationflags=creationflags,
             )
+            started_at = time.time()
             with self._lock:
                 self._engine_proc = proc
                 self._engine_mode = chosen_mode
-                self._engine_started_at = time.time()
+                self._engine_started_at = started_at
                 self._config["mode"] = chosen_mode
                 self._last_error = ""
+                self._last_auto_capture = ""
                 self._save_config()
+
+            if chosen_mode == "system" and is_admin() and cfg.get("auto_capture_downloaders", True):
+                threading.Thread(
+                    target=self._auto_capture_after_start,
+                    args=(started_at,),
+                    daemon=True,
+                ).start()
 
             note = ""
             if chosen_mode == "system" and not is_admin():
@@ -1127,13 +1295,27 @@ class NetworkManager:
             _run_hidden(["powershell", "-NoProfile", "-Command", ps], timeout=10)
             with self._lock:
                 self._disabled_ipv6_adapters = list(set(self._disabled_ipv6_adapters) | set(names))
+                self._ipv6_orig_adapters.update(names)
         except Exception:
             pass
 
-    def _restore_ipv6_on_adapters(self, extra_names: Optional[List[str]] = None) -> None:
+    def _restore_ipv6_on_adapters(
+        self,
+        extra_names: Optional[List[str]] = None,
+        only_names: Optional[List[str]] = None,
+    ) -> None:
         with self._lock:
-            names = list(set(self._disabled_ipv6_adapters) | set(extra_names or []))
-            self._disabled_ipv6_adapters = []
+            if only_names is not None:
+                only_set = set(only_names)
+                names = list(only_set)
+                self._disabled_ipv6_adapters = [
+                    n for n in self._disabled_ipv6_adapters if n not in only_set
+                ]
+                self._ipv6_orig_adapters -= only_set
+            else:
+                names = list(set(self._disabled_ipv6_adapters) | set(extra_names or []))
+                self._disabled_ipv6_adapters = []
+                self._ipv6_orig_adapters.clear()
         if os.name != "nt" or not is_admin() or not names:
             return
         quoted = ",".join("'" + n.replace("'", "''") + "'" for n in names)
@@ -1226,17 +1408,24 @@ class NetworkManager:
             r"^(.+?)\s+v4\s+\S+\s+v6\s+\S+.*?via net-merge\s+([0-9.]+)\s+active\s+(\d+)\s+total\s+(\d+)"
         )
         lim_pat = re.compile(r"limit\s+([0-9.]+)\s+Mbit/s")
+        w_pat = re.compile(r"\bw\s+([0-9.]+)/([0-9.]+)")
+        fail_pat = re.compile(r"\bfailed\s+(\d+)")
         for line in lines[last_sep + 1 :]:
             s = line.strip()
             m = pat.match(s)
             if m:
                 name = m.group(1).strip()
                 lm = lim_pat.search(s)
+                wm = w_pat.search(s)
+                fm = fail_pat.search(s)
                 stats[name] = {
                     "nm_mbps": float(m.group(2)),
                     "active": int(m.group(3)),
                     "total": int(m.group(4)),
                     "limit_mbps": float(lm.group(1)) if lm else 0.0,
+                    "weight": float(wm.group(1)) if wm else None,
+                    "weight_max": float(wm.group(2)) if wm else None,
+                    "failed": int(fm.group(1)) if fm else 0,
                 }
         return stats
 
@@ -1323,16 +1512,21 @@ class NetworkManager:
                 "process_name": v["process_name"],
                 "connections": v["connections"],
                 "adapters": sorted(v["adapters"]),
+                "is_downloader": v["process_name"].lower() in AUTO_CAPTURE_PROCESSES,
             }
             for v in by_proc.values()
         ]
         result.sort(key=lambda x: (-x["connections"], x["process_name"].lower()))
         return result[:10]
 
-    def capture_bypassing_connections(self, process_name: Optional[str] = None) -> Dict[str, Any]:
+    def capture_bypassing_connections(
+        self,
+        process_name: Optional[str] = None,
+        process_names: Optional[set] = None,
+    ) -> Dict[str, Any]:
         """
-        Reset direct external TCP4 sockets for a given app (or all bypassing apps) via
-        Win32 SetTcpEntry(MIB_TCP_STATE_DELETE_TCB) so downloads started BEFORE net-merge
+        Reset direct external TCP4 sockets for a given app (or set of apps, or all bypassing apps)
+        via Win32 SetTcpEntry(MIB_TCP_STATE_DELETE_TCB) so downloads started BEFORE net-merge
         immediately reconnect through net-merge and obey bandwidth limits + aggregation.
         """
         if os.name != "nt":
@@ -1357,6 +1551,7 @@ class NetworkManager:
         nm_pids = self._get_netmerge_pids()
         my_pid = os.getpid()
         target_low = (process_name or "").strip().lower()
+        target_set = {str(p).strip().lower() for p in process_names} if process_names else set()
 
         closed = 0
         failed = 0
@@ -1380,12 +1575,14 @@ class NetworkManager:
             except Exception:
                 continue
 
-            if target_low:
+            if target_low or target_set:
                 try:
                     pname = psutil.Process(pid).name().lower()
                 except Exception:
                     continue
-                if pname != target_low:
+                if target_low and pname != target_low:
+                    continue
+                if target_set and pname not in target_set:
                     continue
 
             try:
@@ -1416,6 +1613,40 @@ class NetworkManager:
             "closed": closed,
             "message": f"Riconnesse {closed} connessioni {who}: ora rientrano nell'aggregatore e rispettano i limiti!",
         }
+
+    def _auto_capture_after_start(self, started_at: float) -> None:
+        """
+        Wait for net-merge Wintun routes to become active, then automatically reset pre-existing
+        direct TCP4 connections of known downloaders/launchers (Epic, Steam, etc.) so they
+        immediately reconnect across all aggregated adapters.
+        """
+        deadline = time.monotonic() + 8.0
+        ready = False
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._engine_started_at != started_at or self._engine_proc is None or self._engine_proc.poll() is not None:
+                    return
+            try:
+                if ENGINE_LOG_FILE.exists():
+                    txt = ENGINE_LOG_FILE.read_text(encoding="utf-8", errors="replace")
+                    if "net-merge is ON" in txt:
+                        ready = True
+                        break
+            except Exception:
+                pass
+            time.sleep(0.4)
+
+        if not ready:
+            return
+        time.sleep(0.5)
+        with self._lock:
+            if self._engine_started_at != started_at or self._engine_proc is None or self._engine_proc.poll() is not None:
+                return
+
+        res = self.capture_bypassing_connections(process_names=AUTO_CAPTURE_PROCESSES)
+        if res.get("ok") and res.get("closed", 0) > 0:
+            with self._lock:
+                self._last_auto_capture = f"Auto-catturate {res['closed']} connessioni launcher/download."
 
     def get_snapshot(self) -> Dict[str, Any]:
         engine = self._query_netmerge_status()

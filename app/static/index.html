@@ -181,8 +181,8 @@
           <div id="bypassBanner" class="bypass-banner hidden">
             <div class="bypass-head">
               <div>
-                <strong>⚡ Connessioni dirette fuori dall'aggregatore (ignorano i limiti!)</strong>
-                <div class="bypass-sub">Download avviati prima dell'aggregazione o legati direttamente a una scheda non passano da net-merge. Clicca <em>Cattura</em> per farli riconnettere subito dentro l'aggregatore e applicare i limiti:</div>
+                <strong>⚡ Connessioni dirette fuori dall'aggregatore (usano una sola rete e ignorano i limiti!)</strong>
+                <div class="bypass-sub">Download avviati prima dell'aggregazione o legati direttamente a una scheda non passano da net-merge. Clicca <em>Cattura</em> per farli riconnettere subito dentro l'aggregatore su tutte le reti:</div>
               </div>
               <button id="captureAllBtn" class="btn btn-sm btn-accent">🔄 Cattura Tutte</button>
             </div>
@@ -333,10 +333,21 @@
             <div class="setting-row">
               <div>
                 <div class="setting-title">Anti-Blocco IPv6 per Steam e Telefoni</div>
-                <div class="setting-desc">Disattiva temporaneamente IPv6 su tutte le schede fisiche (Ethernet + Wi-Fi) durante l'aggregazione così Steam non resta bloccato sul blackhole IPv6 di net-merge. Ripristinato automaticamente allo stop.</div>
+                <div class="setting-desc">Disattiva temporaneamente IPv6 solo sulle schede che hanno IPv6 pubblico quando almeno un'altra rete è solo IPv4 (nessun reset su reti già solo IPv4). Ripristinato automaticamente allo stop.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="cfgForceIpv4" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Riconnetti automaticamente launcher e download</div>
+                <div class="setting-desc">All'avvio riconnette automaticamente Epic Games, Steam, Battle.net, EA App e torrent già aperti così usano subito tutte le reti invece di restare bloccati su una sola.</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfgAutoCapture" checked />
                 <span class="slider"></span>
               </label>
             </div>

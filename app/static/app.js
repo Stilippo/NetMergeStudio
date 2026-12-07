@@ -178,6 +178,7 @@
     $("cfgAutoWeight").checked = Boolean(cfg.auto_weight);
     $("cfgDedupRouter").checked = cfg.dedup_same_router !== false;
     $("cfgForceIpv4").checked = cfg.force_ipv4_anti_bypass !== false;
+    $("cfgAutoCapture").checked = cfg.auto_capture_downloaders !== false;
     $("cfgAutoCheckDrivers").checked = cfg.auto_check_usb_drivers !== false;
     $("cfgPhoneCooling").checked = Boolean(cfg.phone_cooling);
     $("cfgPhoneCoolMbps").value = cfg.phone_cool_mbps ?? 20;
@@ -197,8 +198,15 @@
     if (a.public_ip_masked) metaParts.push(`Uscita ${a.public_ip_masked}`);
     if (a.link_speed) metaParts.push(a.link_speed);
     if (a.nm_total > 0 || a.nm_active > 0) {
+      let extra = "";
+      if (a.nm_weight !== null && a.nm_weight !== undefined) {
+        extra += `, peso ${Number(a.nm_weight).toFixed(2)}`;
+      }
+      if (Number(a.nm_failed || 0) > 0) {
+        extra += `, ⚠ ${a.nm_failed} errori`;
+      }
       metaParts.push(
-        `Aggregatore: ${Number(a.nm_mbps || 0).toFixed(1)} Mbps (${a.nm_active} attive / ${a.nm_total} tot)`
+        `Aggregatore: ${Number(a.nm_mbps || 0).toFixed(1)} Mbps (${a.nm_active} attive / ${a.nm_total} tot${extra})`
       );
     }
     return metaParts.join(" · ") || "Interfaccia di rete";
@@ -674,8 +682,10 @@
     const hasAnyLimit = (snap.adapters || []).some(
       (a) => !a.dedup_shadowed_by && Number(a.limit_mbps || 0) > 0
     );
+    const hasDownloader = apps.some((a) => Boolean(a.is_downloader));
+    const totalConns = apps.reduce((sum, a) => sum + Number(a.connections || 0), 0);
 
-    if (!snap.engine?.running || !apps.length || (!hasHighBypass && !hasAnyLimit && apps.length < 2)) {
+    if (!snap.engine?.running || !apps.length || (!hasHighBypass && !hasAnyLimit && !hasDownloader && totalConns < 3)) {
       banner.classList.add("hidden");
       return;
     }
@@ -1095,6 +1105,7 @@
         auto_weight: $("cfgAutoWeight").checked,
         dedup_same_router: $("cfgDedupRouter").checked,
         force_ipv4_anti_bypass: $("cfgForceIpv4").checked,
+        auto_capture_downloaders: $("cfgAutoCapture").checked,
         auto_check_usb_drivers: $("cfgAutoCheckDrivers").checked,
         phone_cooling: $("cfgPhoneCooling").checked,
         phone_cool_mbps: Number($("cfgPhoneCoolMbps").value || 20),

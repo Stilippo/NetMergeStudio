@@ -2,13 +2,12 @@
   "use strict";
 
   const ADAPTER_PALETTE = [
-    "#a78bfa",
-    "#f59e0b",
-    "#ec4899",
-    "#fb7185",
-    "#2dd4bf",
-    "#facc15",
-    "#60a5fa",
+    "#7dd3fc",
+    "#e5a94c",
+    "#b8a1f5",
+    "#e88484",
+    "#86d993",
+    "#94a3b8",
   ];
 
   const state = {
@@ -56,17 +55,18 @@
   }
 
   function kindIcon(kind) {
+    const attrs = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
     switch (kind) {
       case "phone":
-        return "📱";
+        return `<svg ${attrs}><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>`;
       case "wifi":
-        return "📶";
+        return `<svg ${attrs}><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`;
       case "ethernet":
-        return "🔌";
+        return `<svg ${attrs}><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>`;
       case "virtual":
-        return "🛡️";
+        return `<svg ${attrs}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
       default:
-        return "🌐";
+        return `<svg ${attrs}><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
     }
   }
 
@@ -159,7 +159,7 @@
 
     if (policy.ok) {
       policyCard.classList.add("policy-ok");
-      policyBadge.textContent = "Ottimale ✓";
+      policyBadge.textContent = "Ottimale";
       policyBadge.className = "pill pill-ok";
       policyFixBtn.classList.add("hidden");
     } else {
@@ -203,7 +203,7 @@
         extra += `, peso ${Number(a.nm_weight).toFixed(2)}`;
       }
       if (Number(a.nm_failed || 0) > 0) {
-        extra += `, ⚠ ${a.nm_failed} errori`;
+        extra += `, ${a.nm_failed} errori`;
       }
       metaParts.push(
         `Aggregatore: ${Number(a.nm_mbps || 0).toFixed(1)} Mbps (${a.nm_active} attive / ${a.nm_total} tot${extra})`
@@ -263,7 +263,7 @@
         const shownLimit = curLimit > 0 ? curLimit : liveLimit;
         if (badgeEl) {
           if (shownLimit > 0 && !a.dedup_shadowed_by) {
-            badgeEl.textContent = `🔒 Max ${shownLimit} Mbps`;
+            badgeEl.textContent = `Max ${shownLimit} Mbps`;
             badgeEl.classList.remove("hidden");
           } else {
             badgeEl.classList.add("hidden");
@@ -272,7 +272,7 @@
         if (bypassEl) {
           const directMbps = Number(a.direct_bypass_mbps || 0);
           if (snap.engine?.running && !a.dedup_shadowed_by && directMbps >= 3.0) {
-            bypassEl.textContent = `⚡ Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)`;
+            bypassEl.textContent = `Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)`;
             bypassEl.classList.remove("hidden");
           } else {
             bypassEl.classList.add("hidden");
@@ -282,8 +282,8 @@
           const peers = a.same_public_ip_with || [];
           if (peers.length && !a.dedup_shadowed_by) {
             samePubEl.textContent = a.is_phone
-              ? `⚠️ Stesso Wi-Fi di ${peers[0]}! Spegni Wi-Fi sul telefono`
-              : `⚠️ Stessa linea Internet di ${peers[0]}`;
+              ? `Stesso Wi-Fi di ${peers[0]} — spegni Wi-Fi sul telefono`
+              : `Stessa linea Internet di ${peers[0]}`;
             samePubEl.classList.remove("hidden");
           } else {
             samePubEl.classList.add("hidden");
@@ -331,16 +331,16 @@
             : `<span class="pill pill-info">${escapeHtml(kindLabel(a.kind))}</span>`;
 
         const curLimit = Number(a.limit_mbps || 0);
-        const limitPill = `<span class="pill pill-warn ${curLimit > 0 && !isShadowed ? "" : "hidden"}" data-limit-badge="${escapeHtml(a.name)}" title="Limite attivo sul traffico aggregato (download + upload)">🔒 Max ${curLimit} Mbps</span>`;
+        const limitPill = `<span class="pill pill-warn ${curLimit > 0 && !isShadowed ? "" : "hidden"}" data-limit-badge="${escapeHtml(a.name)}" title="Limite attivo sul traffico aggregato (download + upload)">Max ${curLimit} Mbps</span>`;
         const directMbps = Number(a.direct_bypass_mbps || 0);
         const showBypass = Boolean(snap.engine?.running && !isShadowed && directMbps >= 3.0);
-        const bypassPill = `<span class="pill pill-warn ${showBypass ? "" : "hidden"}" data-bypass-badge="${escapeHtml(a.name)}" title="Traffico diretto che non sta passando attraverso net-merge (quindi ignora il limitatore). Usa Cattura qui sopra o metti in pausa e riprendi il download.">⚡ Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)</span>`;
+        const bypassPill = `<span class="pill pill-warn ${showBypass ? "" : "hidden"}" data-bypass-badge="${escapeHtml(a.name)}" title="Traffico diretto che non sta passando attraverso net-merge (quindi ignora il limitatore). Usa Cattura qui sopra o metti in pausa e riprendi il download.">Diretto: ${directMbps.toFixed(1)} Mbps (fuori limite)</span>`;
 
         const pubPeers = a.same_public_ip_with || [];
         const samePubText = pubPeers.length
           ? a.is_phone
-            ? `⚠️ Stesso Wi-Fi di ${pubPeers[0]}! Spegni Wi-Fi sul telefono`
-            : `⚠️ Stessa linea Internet di ${pubPeers[0]}`
+            ? `Stesso Wi-Fi di ${pubPeers[0]} — spegni Wi-Fi sul telefono`
+            : `Stessa linea Internet di ${pubPeers[0]}`
           : "";
         const samePubPill = `<span class="pill pill-danger ${pubPeers.length && !isShadowed ? "" : "hidden"}" data-samepub-badge="${escapeHtml(a.name)}" title="Questa rete esce su Internet con lo stesso IP pubblico di ${escapeHtml(pubPeers.join(", "))}, quindi non aggiunge banda reale!">${escapeHtml(samePubText)}</span>`;
 
@@ -359,7 +359,7 @@
                     .map(
                       (m) => `
                         <button type="button" class="router-opt-btn js-router-select ${m.active ? "active" : ""}" data-router-key="${escapeHtml(a.router_key)}" data-adapter="${escapeHtml(m.name)}">
-                          ${kindIcon(m.kind)} ${escapeHtml(m.name)}${m.recommended ? " ★" : ""}${m.link_speed ? ` (${escapeHtml(m.link_speed)})` : ""}
+                          ${kindIcon(m.kind)} ${escapeHtml(m.name)}${m.recommended ? " (Consigliata)" : ""}${m.link_speed ? ` (${escapeHtml(m.link_speed)})` : ""}
                         </button>
                       `
                     )
@@ -435,7 +435,7 @@
                       <option value="custom" ${!isPreset ? "selected" : ""}>Custom...</option>
                     </select>
                     <input type="number" class="limit-custom-input js-adapter-limit-custom" data-name="${escapeHtml(a.name)}" min="0" max="2000" step="1" placeholder="Mbps" value="${curLimit > 0 ? curLimit : ""}" title="Inserisci un limite personalizzato in Mbps (0 = illimitata)" />
-                    <button type="button" class="btn btn-sm btn-secondary limit-apply-btn js-adapter-limit-apply" data-name="${escapeHtml(a.name)}" title="Applica limite personalizzato">✓</button>
+                    <button type="button" class="btn btn-sm btn-secondary limit-apply-btn js-adapter-limit-apply" data-name="${escapeHtml(a.name)}" title="Applica limite personalizzato" aria-label="Applica limite personalizzato"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></button>
                   </div>
                 </div>
 
@@ -447,7 +447,7 @@
                 <div class="ctrl-group">
                   <label>Tipo Telefono</label>
                   <button class="btn btn-sm ${a.is_phone ? "btn-accent" : "btn-ghost"} js-adapter-phone" data-name="${escapeHtml(a.name)}" data-phone="${a.is_phone ? "1" : "0"}" title="Tratta questa rete come hotspot telefono (risparmio radio e Cool-Down)">
-                    ${a.is_phone ? "📱 Sì" : "No"}
+                    ${a.is_phone ? "Sì" : "No"}
                   </button>
                 </div>
               </div>
@@ -502,22 +502,23 @@
     }
     maxVal = Math.ceil((maxVal * 1.18) / 5) * 5;
 
-    // Grid lines
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
-    ctx.fillStyle = "#64748b";
-    ctx.font = "11px Segoe UI, sans-serif";
+    // Grid lines (horizontal-only hairlines, mono tick labels)
+    ctx.strokeStyle = "rgba(237, 238, 240, 0.06)";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = "#6e737f";
+    ctx.font = '11px "IBM Plex Mono", Consolas, monospace';
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
     const steps = 4;
     for (let i = 0; i <= steps; i++) {
-      const y = padT + (plotH / steps) * i;
+      const y = Math.round(padT + (plotH / steps) * i) + 0.5;
       const val = maxVal - (maxVal / steps) * i;
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + plotW, y);
       ctx.stroke();
-      ctx.fillText(`${val.toFixed(0)} M`, padL - 6, y);
+      ctx.fillText(`${val.toFixed(0)} M`, padL - 8, y);
     }
 
     if (history.length < 2) return;
@@ -529,8 +530,10 @@
     };
     const yForVal = (v) => padT + plotH - Math.min(1, Math.max(0, v / maxVal)) * plotH;
 
-    function drawSeries(values, color, fillAlpha = 0, lineWidth = 2, dashed = false) {
+    function drawSeries(values, color, fillTopColor = "", lineWidth = 2, dashed = false) {
       ctx.save();
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
       if (dashed) ctx.setLineDash([4, 4]);
       ctx.beginPath();
       values.forEach((v, idx) => {
@@ -543,11 +546,14 @@
       ctx.lineWidth = lineWidth;
       ctx.stroke();
 
-      if (fillAlpha > 0) {
+      if (fillTopColor) {
+        const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+        grad.addColorStop(0, fillTopColor);
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.lineTo(xForIndex(values.length - 1), padT + plotH);
         ctx.lineTo(xForIndex(0), padT + plotH);
         ctx.closePath();
-        ctx.fillStyle = fillAlpha;
+        ctx.fillStyle = grad;
         ctx.fill();
       }
       ctx.restore();
@@ -558,21 +564,21 @@
     if (state.chartMode !== "up") {
       drawSeries(
         history.map((p) => p.total_down_mbps || 0),
-        "#38bdf8",
-        "rgba(56, 189, 248, 0.14)",
-        2.4
+        "#2dd4bf",
+        "rgba(45, 212, 191, 0.18)",
+        2.2
       );
-      legendItems.push({ label: "Totale Download", color: "#38bdf8" });
+      legendItems.push({ label: "Totale Download", color: "#2dd4bf" });
     }
 
     if (state.chartMode !== "down") {
       drawSeries(
         history.map((p) => p.total_up_mbps || 0),
-        "#10b981",
-        "rgba(16, 185, 129, 0.12)",
-        2.2
+        "#4cc38a",
+        "rgba(76, 195, 138, 0.12)",
+        2.0
       );
-      legendItems.push({ label: "Totale Upload", color: "#10b981" });
+      legendItems.push({ label: "Totale Upload", color: "#4cc38a" });
     }
 
     // Per-adapter breakdown lines
@@ -696,7 +702,7 @@
         (app) => `
           <span class="bypass-chip">
             <span><strong>${escapeHtml(app.process_name)}</strong> · ${app.connections} conn (${escapeHtml((app.adapters || []).join(", "))})</span>
-            <button type="button" class="js-capture-app" data-proc="${escapeHtml(app.process_name)}">🔄 Cattura</button>
+            <button type="button" class="js-capture-app" data-proc="${escapeHtml(app.process_name)}">Cattura</button>
           </span>
         `
       )
@@ -714,12 +720,12 @@
     const first = alerts[0];
     banner.classList.remove("hidden");
     if (first.is_phone_on_home_wifi) {
-      $("sameWifiTitle").textContent = "⚠️ Telefono collegato alla stessa rete Wi-Fi del computer!";
+      $("sameWifiTitle").textContent = "Telefono collegato alla stessa rete Wi-Fi del computer";
       $("sameWifiDetail").innerHTML =
         `Il telefono <strong>${escapeHtml(first.phones.join(", "))}</strong> sta uscendo su Internet con lo stesso IP pubblico di <strong>${escapeHtml(first.others.join(", "))}</strong> (${escapeHtml(first.public_ip_masked)}). ` +
-        `Così non aggiunge velocità reale: <strong>disattiva il Wi-Fi sul telefono</strong> per passare ai dati mobili 4G/5G!`;
+        `Così non aggiunge velocità reale: <strong>disattiva il Wi-Fi sul telefono</strong> per passare ai dati mobili 4G/5G.`;
     } else {
-      $("sameWifiTitle").textContent = "⚠️ Due reti attive condividono la stessa linea Internet!";
+      $("sameWifiTitle").textContent = "Due reti attive condividono la stessa linea Internet";
       $("sameWifiDetail").innerHTML =
         `Le interfacce <strong>${escapeHtml(first.adapters.join(" + "))}</strong> escono con lo stesso IP pubblico (${escapeHtml(first.public_ip_masked)}), quindi condividono lo stesso router/linea e non sommano la velocità.`;
     }
@@ -732,8 +738,9 @@
 
     // Recheck button state
     const recheckBtn = $("recheckDriversBtn");
+    const recheckLabel = recheckBtn.querySelector("span") || recheckBtn;
     recheckBtn.disabled = Boolean(drv.checking || drv.installing);
-    recheckBtn.textContent = drv.checking ? "Controllo..." : "🔄 Ricontrolla";
+    recheckLabel.textContent = drv.checking ? "Controllo..." : "Ricontrolla";
 
     // Apple row
     const apple = drv.apple || {};
@@ -742,7 +749,7 @@
       appleBadge.textContent = "Verifica...";
       appleBadge.className = "pill pill-muted";
     } else if (apple.installed) {
-      appleBadge.textContent = "Installato ✓";
+      appleBadge.textContent = "Installato";
       appleBadge.className = "pill pill-ok";
     } else {
       appleBadge.textContent = "Mancante";
@@ -766,7 +773,7 @@
       androidBadge.textContent = "Verifica...";
       androidBadge.className = "pill pill-muted";
     } else if (android.installed) {
-      androidBadge.textContent = "Pronto ✓";
+      androidBadge.textContent = "Pronto";
       androidBadge.className = "pill pill-ok";
     } else {
       androidBadge.textContent = "Da verificare";
@@ -780,7 +787,7 @@
     if (errDevs.length) {
       errBox.classList.remove("hidden");
       errBox.innerHTML =
-        `<strong>⚠ Dispositivi USB con driver mancante/errore:</strong> ` +
+        `<strong>Dispositivi USB con driver mancante o errore:</strong> ` +
         errDevs.map((d) => escapeHtml(d.name)).join(", ");
     } else {
       errBox.classList.add("hidden");
@@ -950,19 +957,20 @@
     // Manual re-check of per-adapter public IPs (same-WiFi phone detection)
     $("recheckPubIpBtn").addEventListener("click", async () => {
       const btn = $("recheckPubIpBtn");
+      const label = btn.querySelector("span") || btn;
       btn.disabled = true;
-      btn.textContent = "Controllo...";
+      label.textContent = "Controllo...";
       try {
         const res = await apiPost("/api/public-ip/check", {});
         showToast(res.message, "ok");
         setTimeout(() => {
           fetch("/api/snapshot").then((r) => r.json()).then(applySnapshot).catch(() => {});
           btn.disabled = false;
-          btn.textContent = "🔄 Ricontrolla Ora";
+          label.textContent = "Ricontrolla Ora";
         }, 2500);
       } catch (_) {
         btn.disabled = false;
-        btn.textContent = "🔄 Ricontrolla Ora";
+        label.textContent = "Ricontrolla Ora";
       }
     });
 

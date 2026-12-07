@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#131417" />
   <title>NetMerge Studio — Aggregatore di Rete Unificato</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -12,20 +17,23 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M4 6h6l4 6-4 6H4" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M14 12h6" stroke-linecap="round"/>
-            <circle cx="4" cy="6" r="2" fill="currentColor"/>
-            <circle cx="4" cy="18" r="2" fill="currentColor"/>
-            <circle cx="20" cy="12" r="2" fill="currentColor"/>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6h5l5 6-5 6H4" />
+            <path d="M14 12h6" />
+            <circle cx="4" cy="6" r="1.75" fill="currentColor" stroke="none" />
+            <circle cx="4" cy="18" r="1.75" fill="currentColor" stroke="none" />
+            <circle cx="20" cy="12" r="1.75" fill="currentColor" stroke="none" />
           </svg>
         </div>
-        <div>
-          <h1>NetMerge Studio <span id="appVersionBadge" class="pill pill-info">v1.0.0</span></h1>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>NetMerge&nbsp;Studio</h1>
+            <span id="appVersionBadge" class="pill pill-info">v1.1.2</span>
+          </div>
           <div class="brand-sub">
             <span id="versionBadge">net-merge</span>
-            <span class="dot">•</span>
-            <span id="adminBadge" class="pill pill-muted">Standard</span>
+            <span class="dot" aria-hidden="true">/</span>
+            <span id="adminBadge" class="pill pill-muted">Utente Standard</span>
           </div>
         </div>
       </div>
@@ -41,16 +49,25 @@
         </div>
 
         <button id="masterToggleBtn" class="btn btn-primary btn-lg">
-          <span class="status-dot" id="masterDot"></span>
+          <span class="status-dot" id="masterDot" aria-hidden="true"></span>
           <span id="masterBtnText">Avvia Aggregazione</span>
         </button>
 
         <button id="checkUpdateBtn" class="btn btn-ghost" title="Controlla se esiste una nuova versione su GitHub">
-          Aggiornamenti
+          <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Aggiornamenti</span>
         </button>
 
         <button id="cleanupBtn" class="btn btn-ghost" title="Ripristina rotte di Windows dopo un arresto imprevisto">
-          Ripristina Rete
+          <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span>Ripristina Rete</span>
         </button>
       </div>
     </header>
@@ -59,7 +76,7 @@
     <section id="updateBanner" class="update-banner hidden" aria-live="polite">
       <div class="update-info">
         <div class="update-title">
-          <span class="pill pill-ok">Nuova Versione</span>
+          <span class="pill pill-ok">Nuova versione</span>
           <strong id="updateTitleText">NetMerge Studio disponibile</strong>
         </div>
         <div id="updateNotesText" class="update-notes"></div>
@@ -88,7 +105,7 @@
         </div>
       </div>
       <div class="driver-banner-actions">
-        <button id="promptInstallItunesBtn" class="btn btn-accent btn-sm">🍎 Installa Driver Apple</button>
+        <button id="promptInstallItunesBtn" class="btn btn-accent btn-sm">Installa Driver Apple</button>
         <button id="promptOpenStoreBtn" class="btn btn-secondary btn-sm">Microsoft Store</button>
         <button id="promptDismissDriversBtn" class="btn btn-ghost btn-sm">Non ora</button>
       </div>
@@ -99,31 +116,31 @@
 
     <!-- KPI ROW -->
     <section class="kpi-grid">
-      <div class="card kpi-card kpi-down">
-        <div class="kpi-label">Download Aggregato</div>
+      <div class="card kpi-card kpi-hero kpi-down">
+        <div class="kpi-label">Download aggregato</div>
         <div class="kpi-value"><span id="kpiDown">0.00</span> <small>Mbps</small></div>
         <div class="kpi-sub" id="kpiDownMB">0.00 MB/s</div>
       </div>
 
       <div class="card kpi-card kpi-up">
-        <div class="kpi-label">Upload Aggregato</div>
+        <div class="kpi-label">Upload aggregato</div>
         <div class="kpi-value"><span id="kpiUp">0.00</span> <small>Mbps</small></div>
         <div class="kpi-sub" id="kpiUpMB">0.00 MB/s</div>
       </div>
 
       <div class="card kpi-card kpi-nets">
-        <div class="kpi-label">Reti Combinabili</div>
+        <div class="kpi-label">Reti combinabili</div>
         <div class="kpi-value"><span id="kpiNets">0</span> <small id="kpiNetsSub">attive</small></div>
-        <div class="kpi-sub" id="kpiPhones">0 telefoni USB/Hotspot rilevati</div>
+        <div class="kpi-sub" id="kpiPhones">0 telefoni USB/Hotspot collegati</div>
       </div>
 
       <div class="card kpi-card kpi-policy" id="policyCard">
-        <div class="kpi-label">Policy Windows Multi-Rete</div>
+        <div class="kpi-label">Policy Windows multi-rete</div>
         <div class="policy-row">
           <span id="policyBadge" class="pill pill-warn">Verifica...</span>
           <button id="policyFixBtn" class="btn btn-sm btn-accent hidden">Sblocca Ora</button>
         </div>
-        <div class="kpi-sub" id="policyDetail">Controllo impostazioni Windows Connection Manager...</div>
+        <div class="kpi-sub" id="policyDetail">Controllo impostazioni Windows Connection Manager</div>
       </div>
     </section>
 
@@ -132,13 +149,13 @@
       <!-- LEFT: LIVE CHART + ADAPTERS -->
       <div class="col-main">
         <!-- LIVE GRAPH -->
-        <section class="card">
+        <section class="card chart-card">
           <div class="card-header">
             <div>
-              <h2>Traffico in Tempo Reale</h2>
-              <p class="card-sub">Banda aggregata e contributo di ogni singola rete (ultimi 90 secondi)</p>
+              <h2>Traffico in tempo reale</h2>
+              <p class="card-sub">Banda aggregata e contributo di ogni singola rete negli ultimi 90 secondi</p>
             </div>
-            <div class="chart-tabs">
+            <div class="chart-tabs" role="group" aria-label="Filtro traffico grafico">
               <button class="chip active" data-chart-mode="both">Download + Upload</button>
               <button class="chip" data-chart-mode="down">Solo Download</button>
               <button class="chip" data-chart-mode="up">Solo Upload</button>
@@ -154,8 +171,8 @@
         <section class="card">
           <div class="card-header">
             <div>
-              <h2>Reti e Telefoni Collegati</h2>
-              <p class="card-sub">Attiva o disattiva interfacce, imposta limiti di banda, alias e protezione telefoni</p>
+              <h2>Reti e telefoni collegati</h2>
+              <p class="card-sub">Gestisci interfacce attive, limiti di banda, alias e protezione telefoni</p>
             </div>
             <label class="toggle-inline">
               <input type="checkbox" id="showVirtualToggle" />
@@ -165,26 +182,54 @@
 
           <div id="sameWifiBanner" class="same-wifi-banner hidden" role="alert">
             <div class="same-wifi-head">
-              <div>
-                <strong id="sameWifiTitle">⚠️ Telefono collegato alla stessa rete Wi-Fi di casa!</strong>
-                <div id="sameWifiDetail" class="same-wifi-detail"></div>
+              <div class="banner-body-row">
+                <svg class="banner-icon banner-icon-danger" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <div>
+                  <strong id="sameWifiTitle">Telefono collegato alla stessa rete Wi-Fi di casa</strong>
+                  <div id="sameWifiDetail" class="same-wifi-detail"></div>
+                </div>
               </div>
-              <button id="recheckPubIpBtn" class="btn btn-sm btn-secondary">🔄 Ricontrolla Ora</button>
+              <button id="recheckPubIpBtn" class="btn btn-sm btn-secondary">
+                <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+                <span>Ricontrolla Ora</span>
+              </button>
             </div>
           </div>
 
           <div id="tetherTip" class="info-banner hidden">
             <strong>Vuoi aggiungere uno o più telefoni?</strong>
-            Collega il telefono Android via cavo USB e attiva <em>Tethering USB</em>, oppure collega un iPhone via cavo/Wi-Fi con <em>Hotspot Personale</em>. Apparirà automaticamente qui entro 3 secondi!
+            Collega il telefono Android via cavo USB e attiva <em>Tethering USB</em>, oppure collega un iPhone via cavo o Wi-Fi con <em>Hotspot Personale</em>. Apparirà qui automaticamente entro 3 secondi.
           </div>
 
           <div id="bypassBanner" class="bypass-banner hidden">
             <div class="bypass-head">
-              <div>
-                <strong>⚡ Connessioni dirette fuori dall'aggregatore (usano una sola rete e ignorano i limiti!)</strong>
-                <div class="bypass-sub">Download avviati prima dell'aggregazione o legati direttamente a una scheda non passano da net-merge. Clicca <em>Cattura</em> per farli riconnettere subito dentro l'aggregatore su tutte le reti:</div>
+              <div class="banner-body-row">
+                <svg class="banner-icon banner-icon-warn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                <div>
+                  <strong>Connessioni dirette fuori dall'aggregatore (usano una sola rete e ignorano i limiti)</strong>
+                  <div class="bypass-sub">Download avviati prima dell'aggregazione o legati direttamente a una scheda non passano da net-merge. Clicca <em>Cattura</em> per farli riconnettere su tutte le reti:</div>
+                </div>
               </div>
-              <button id="captureAllBtn" class="btn btn-sm btn-accent">🔄 Cattura Tutte</button>
+              <button id="captureAllBtn" class="btn btn-sm btn-accent">
+                <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+                <span>Cattura Tutte</span>
+              </button>
             </div>
             <div id="bypassAppsList" class="bypass-chips"></div>
           </div>
@@ -195,14 +240,14 @@
         </section>
       </div>
 
-      <!-- RIGHT: SPEEDTEST + ENGINE SETTINGS + LOGS -->
+      <!-- RIGHT: SPEEDTEST + DRIVERS + ENGINE SETTINGS + LOGS -->
       <div class="col-side">
         <!-- SPEEDTEST -->
         <section class="card">
           <div class="card-header">
             <div>
-              <h2>Speedtest Multi-Connessione</h2>
-              <p class="card-sub">Usa flussi paralleli per misurare la velocità reale combinata</p>
+              <h2>Speedtest multi-connessione</h2>
+              <p class="card-sub">Flussi paralleli per misurare la velocità reale combinata</p>
             </div>
           </div>
 
@@ -259,19 +304,33 @@
         <section class="card">
           <div class="card-header">
             <div>
-              <h2>Driver Tethering USB</h2>
-              <p class="card-sub">Stato driver per iPhone e Android (installazione sempre opzionale)</p>
+              <h2>Driver tethering USB</h2>
+              <p class="card-sub">Stato driver per iPhone e Android (installazione opzionale)</p>
             </div>
-            <button id="recheckDriversBtn" class="btn btn-sm btn-ghost">🔄 Ricontrolla</button>
+            <button id="recheckDriversBtn" class="btn btn-sm btn-ghost">
+              <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+              <span>Ricontrolla</span>
+            </button>
           </div>
 
           <div class="driver-list">
             <div class="driver-item">
               <div class="driver-item-head">
-                <span class="driver-item-title">🍎 iPhone USB (Apple)</span>
+                <span class="driver-item-title">
+                  <svg class="inline-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
+                    <line x1="12" y1="18" x2="12.01" y2="18" />
+                  </svg>
+                  iPhone USB (Apple)
+                </span>
                 <span id="drvAppleBadge" class="pill pill-muted">Verifica...</span>
               </div>
-              <div id="drvAppleDetail" class="driver-item-desc">Controllo driver Apple Mobile Device Ethernet...</div>
+              <div id="drvAppleDetail" class="driver-item-desc">Controllo driver Apple Mobile Device Ethernet</div>
               <div id="drvAppleActions" class="driver-item-actions hidden">
                 <button id="drvInstallItunesBtn" class="btn btn-sm btn-accent">Installa Driver Apple (winget)</button>
                 <button id="drvInstallDevicesBtn" class="btn btn-sm btn-secondary">Dispositivi Apple (Store)</button>
@@ -280,12 +339,24 @@
 
             <div class="driver-item">
               <div class="driver-item-head">
-                <span class="driver-item-title">🤖 Android USB (RNDIS)</span>
+                <span class="driver-item-title">
+                  <svg class="inline-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="4" width="16" height="16" rx="2" />
+                    <path d="M9 9h6v6H9z" />
+                  </svg>
+                  Android USB (RNDIS)
+                </span>
                 <span id="drvAndroidBadge" class="pill pill-muted">Verifica...</span>
               </div>
-              <div id="drvAndroidDetail" class="driver-item-desc">Controllo driver Windows RNDIS...</div>
+              <div id="drvAndroidDetail" class="driver-item-desc">Controllo driver Windows RNDIS</div>
               <div class="driver-item-actions">
-                <button id="drvScanUsbBtn" class="btn btn-sm btn-ghost">🔍 Scansiona USB</button>
+                <button id="drvScanUsbBtn" class="btn btn-sm btn-ghost">
+                  <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <span>Scansiona USB</span>
+                </button>
                 <button id="drvWinUpdateBtn" class="btn btn-sm btn-ghost">Driver Windows Update</button>
               </div>
             </div>
@@ -302,15 +373,15 @@
         <section class="card">
           <div class="card-header">
             <div>
-              <h2>Impostazioni Motore</h2>
-              <p class="card-sub">Le modifiche vengono applicate al prossimo avvio (o riavvio rapido)</p>
+              <h2>Impostazioni motore</h2>
+              <p class="card-sub">Le modifiche vengono applicate al prossimo avvio o riavvio rapido</p>
             </div>
           </div>
 
           <div class="settings-list">
             <div class="setting-row">
               <div>
-                <div class="setting-title">Bilanciamento Automatico (Auto-Weight)</div>
+                <div class="setting-title">Bilanciamento automatico (Auto-Weight)</div>
                 <div class="setting-desc">Assegna più connessioni alle reti più veloci in base al throughput misurato.</div>
               </div>
               <label class="switch">
@@ -322,7 +393,7 @@
             <div class="setting-row">
               <div>
                 <div class="setting-title">Unifica reti dello stesso router</div>
-                <div class="setting-desc">Se Ethernet e Wi-Fi sono sullo stesso router, conta la linea una sola volta usando automaticamente la più stabile (Ethernet).</div>
+                <div class="setting-desc">Se Ethernet e Wi-Fi sono sullo stesso router, conta la linea una sola volta usando la più stabile.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="cfgDedupRouter" checked />
@@ -332,8 +403,8 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-title">Anti-Blocco IPv6 per Steam e Telefoni</div>
-                <div class="setting-desc">Disattiva temporaneamente IPv6 solo sulle schede che hanno IPv6 pubblico quando almeno un'altra rete è solo IPv4 (nessun reset su reti già solo IPv4). Ripristinato automaticamente allo stop.</div>
+                <div class="setting-title">Anti-Blocco IPv6 per Steam e telefoni</div>
+                <div class="setting-desc">Disattiva temporaneamente IPv6 solo sulle schede con IPv6 pubblico quando un'altra rete è solo IPv4. Ripristinato allo stop.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="cfgForceIpv4" checked />
@@ -344,7 +415,7 @@
             <div class="setting-row">
               <div>
                 <div class="setting-title">Riconnetti automaticamente launcher e download</div>
-                <div class="setting-desc">All'avvio riconnette automaticamente Epic Games, Steam, Battle.net, EA App e torrent già aperti così usano subito tutte le reti invece di restare bloccati su una sola.</div>
+                <div class="setting-desc">All'avvio riconnette Epic Games, Steam, Battle.net, EA App e torrent già aperti per usare subito tutte le reti.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="cfgAutoCapture" checked />
@@ -354,8 +425,8 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-title">Controlla driver Tethering USB all'avvio</div>
-                <div class="setting-desc">Verifica se mancano i driver USB (es. iPhone) e chiede se vuoi installarli. Non installa mai nulla senza consenso.</div>
+                <div class="setting-title">Controlla driver tethering USB all'avvio</div>
+                <div class="setting-desc">Verifica eventuali driver USB mancanti senza installare nulla senza consenso.</div>
               </div>
               <label class="switch">
                 <input type="checkbox" id="cfgAutoCheckDrivers" checked />
@@ -365,7 +436,7 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-title">Cool-Down Telefoni</div>
+                <div class="setting-title">Cool-Down telefoni</div>
                 <div class="setting-desc">Limita la banda dei telefoni dopo 3 min di carico intenso per evitare surriscaldamento.</div>
               </div>
               <label class="switch">
@@ -375,12 +446,12 @@
             </div>
 
             <div class="setting-row" id="coolMbpsRow">
-              <div class="setting-title">Soglia Cool-Down Telefoni (Mbps)</div>
+              <div class="setting-title">Soglia Cool-Down telefoni (Mbps)</div>
               <input type="number" id="cfgPhoneCoolMbps" class="input-sm" min="1" max="500" step="1" value="20" />
             </div>
 
             <div class="setting-row">
-              <div class="setting-title">MTU Adattatore Virtuale</div>
+              <div class="setting-title">MTU adattatore virtuale</div>
               <select id="cfgMtu" class="input-sm">
                 <option value="1420">1420 (Reti mobili 4G/5G)</option>
                 <option value="1500">1500 (Standard)</option>
@@ -412,7 +483,7 @@
         <section class="card">
           <div class="card-header">
             <div>
-              <h2>Console Motore</h2>
+              <h2>Console motore</h2>
               <p class="card-sub">Log in tempo reale di net-merge</p>
             </div>
             <span id="engineStatePill" class="pill pill-muted">Inattivo</span>
